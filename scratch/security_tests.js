@@ -99,8 +99,30 @@ const DB = {
     clients.push(newClient);
     global.localStorage.setItem('jota_clients', JSON.stringify(clients));
     return newClient;
+  },
+  getBookings() {
+    return JSON.parse(global.localStorage.getItem('barber_bookings')) || [];
+  },
+  updateBookings(bookingsList) {
+    global.localStorage.setItem('barber_bookings', JSON.stringify(bookingsList));
   }
 };
+
+function deleteBooking(id) {
+  let bookings = DB.getBookings();
+  const bkIndex = bookings.findIndex(b => b.id === id);
+  
+  if (bkIndex !== -1) {
+    const bk = bookings[bkIndex];
+    if (bk.completed) {
+      bookings[bkIndex].archived = true;
+      DB.updateBookings(bookings);
+    } else {
+      bookings = bookings.filter(b => b.id !== id);
+      DB.updateBookings(bookings);
+    }
+  }
+}
 
 // Funções de asserção simplificadas para testes limpos
 function assert(condition, message) {
@@ -228,8 +250,47 @@ async function runTests() {
       "Verificação de Período: O mês que vem NÃO deve pertencer ao mês corrente"
     );
 
+    // ----------------------------------------------------
+    // TESTE 5: Cancelamento de Reserva Não Concluída (Dinheiro Pendente Some)
+    // ----------------------------------------------------
+    global.localStorage.setItem('barber_bookings', JSON.stringify([])); // Limpa agendamentos
+    const bookingPending = { id: 'bk_1', clientName: 'Carlos', price: 40.00, completed: false };
+    DB.updateBookings([bookingPending]);
+    
+    // Simula a soma de pendentes
+    let totalPending = DB.getBookings().filter(b => !b.completed).reduce((sum, b) => sum + b.price, 0);
+    assert(totalPending === 40.00, "VULN-5 (Lógica): Reserva pendente inicial deve somar 40.00 no faturamento pendente");
+    
+    // Cancela a reserva pendente (deleta do localStorage)
+    deleteBooking('bk_1');
+    totalPending = DB.getBookings().filter(b => !b.completed).reduce((sum, b) => sum + b.price, 0);
+    assert(totalPending === 0.00, "VULN-5 (Lógica): Reserva pendente cancelada deve sumir do faturamento");
+    assert(DB.getBookings().length === 0, "VULN-5 (Lógica): Reserva pendente deve ser fisicamente excluída do banco");
+
+    // ----------------------------------------------------
+    // TESTE 6: Arquivamento de Reserva Concluída (Dinheiro Ganho NÃO Some)
+    // ----------------------------------------------------
+    const bookingCompleted = { id: 'bk_2', clientName: 'Roberto', price: 50.00, completed: true, archived: false };
+    DB.updateBookings([bookingCompleted]);
+    
+    // Simula faturamento totalPaid
+    let totalPaid = DB.getBookings().filter(b => b.completed).reduce((sum, b) => sum + b.price, 0);
+    assert(totalPaid === 50.00, "VULN-6 (Lógica): Reserva concluída inicial deve somar 50.00 nos ganhos consolidados");
+    
+    // Apaga/limpa o corte concluído (arquiva em vez de deletar fisicamente)
+    deleteBooking('bk_2');
+    
+    // O faturamento continuará 50.00 porque ele foi mantido no localStorage
+    totalPaid = DB.getBookings().filter(b => b.completed).reduce((sum, b) => sum + b.price, 0);
+    assert(totalPaid === 50.00, "VULN-6 (Lógica): Reserva concluída arquivada NÃO DEVE sumir do faturamento ganho");
+    
+    // Mas ele some da visualização da lista na tela de Concluídos
+    const visibleCompleted = DB.getBookings().filter(b => b.completed && !b.archived);
+    assert(visibleCompleted.length === 0, "VULN-6 (Lógica): Reserva concluída arquivada deve sumir da lista de visualização do admin");
+    assert(DB.getBookings().length === 1, "VULN-6 (Lógica): Reserva concluída arquivada deve ser mantida fisicamente no banco");
+
     console.log("\n====================================================");
-    console.log("🎉 TODOS OS TESTES DA FASE 2 PASSARAM COM EXCELÊNCIA!");
+    console.log("🎉 TODOS OS TESTES PASSARAM COM EXCELÊNCIA!");
     console.log("====================================================");
   } catch (error) {
     console.error("\n" + error.message);
