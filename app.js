@@ -1718,7 +1718,8 @@ confirmado pelo aplicativo de luxo, aguardo o atendimento`
     });
 
     const activeBookings = sortedBookings.filter(b => !b.completed);
-    const completedBookings = sortedBookings.filter(b => b.completed);
+    // 🔒 SEGURANÇA [Lei 6]: Filtra agendamentos concluídos que NÃO foram arquivados para visualização do Admin
+    const completedBookings = sortedBookings.filter(b => b.completed && !b.archived);
 
     // Renderizar Agendamentos Ativos
     if (activeBookings.length === 0) {
@@ -1803,12 +1804,26 @@ confirmado pelo aplicativo de luxo, aguardo o atendimento`
     return item;
   }
 
+  // 🔒 SEGURANÇA [Lei 8]: Controle de exclusão inteligente (Race Condition e Perda de Caixa Prevention)
+  // Se concluído, arquivamos o registro para preservar os ganhos no faturamento consolidado.
+  // Se pendente, deletamos permanentemente, reduzindo o faturamento estimado correspondente.
   function deleteBooking(id) {
     let bookings = DB.getBookings();
-    bookings = bookings.filter(b => b.id !== id);
-    DB.updateBookings(bookings);
-    showToast('Reserva cancelada!', 'success');
-    renderAdminDashboard();
+    const bkIndex = bookings.findIndex(b => b.id === id);
+    
+    if (bkIndex !== -1) {
+      const bk = bookings[bkIndex];
+      if (bk.completed) {
+        bookings[bkIndex].archived = true;
+        DB.updateBookings(bookings);
+        showToast('Histórico de corte concluído arquivado!', 'success');
+      } else {
+        bookings = bookings.filter(b => b.id !== id);
+        DB.updateBookings(bookings);
+        showToast('Reserva cancelada com sucesso!', 'success');
+      }
+      renderAdminDashboard();
+    }
   }
 
   function toggleBookingCompletion(id, completed) {
@@ -1816,6 +1831,9 @@ confirmado pelo aplicativo de luxo, aguardo o atendimento`
     const bkIndex = bookings.findIndex(b => b.id === id);
     if (bkIndex !== -1) {
       bookings[bkIndex].completed = completed;
+      if (!completed) {
+        bookings[bkIndex].archived = false; // Garante que se reaberto, não estará mais ocultado/arquivado
+      }
       DB.updateBookings(bookings);
       if (completed) {
         showToast('Corte concluído e pagamento registrado!', 'success');
@@ -2051,29 +2069,70 @@ confirmado pelo aplicativo de luxo, aguardo o atendimento`
   }, 10000); // Executa a verificação a cada 10 segundos
 
   // Rotação Automática Contínua de Assinaturas (Carrossel Horizontal de Altíssimo Luxo)
+  // 🔒 DESIGN PREMIUM: Transição slide-by-slide suave, compatível com scroll snap e arrasto nativo sem tremer.
   function initSubscriptionsCarousel() {
     const carousel = document.getElementById('subscriptions-carousel');
     if (!carousel) return;
 
-    // Pausar rotação no hover ou toque
-    let isHovered = false;
-    carousel.addEventListener('mouseenter', () => isHovered = true);
-    carousel.addEventListener('mouseleave', () => isHovered = false);
-    carousel.addEventListener('touchstart', () => isHovered = true, { passive: true });
-    carousel.addEventListener('touchend', () => {
-      setTimeout(() => { isHovered = false; }, 2500); // Pequeno delay de 2.5s antes de retomar
+    let autoPlayInterval = null;
+    let userInteractionTimeout = null;
+    let isProgrammaticScroll = false;
+
+    // Resetar o timer de inatividade antes de reiniciar o autoplay
+    function resetAutoPlayTimer() {
+      if (autoPlayInterval) clearInterval(autoPlayInterval);
+      if (userInteractionTimeout) clearTimeout(userInteractionTimeout);
+
+      // Adia o autoplay por 6 segundos de inatividade após qualquer interação do usuário
+      userInteractionTimeout = setTimeout(() => {
+        startAutoPlay();
+      }, 6000);
+    }
+
+    // Handlers de interações diretas do usuário
+    const handleUserInteraction = () => {
+      resetAutoPlayTimer();
+    };
+
+    // Eventos de Toque/Mouse/Roda para detectar gestos manuais do usuário
+    carousel.addEventListener('mousedown', handleUserInteraction);
+    carousel.addEventListener('touchstart', handleUserInteraction, { passive: true });
+    carousel.addEventListener('pointerdown', handleUserInteraction);
+    carousel.addEventListener('wheel', handleUserInteraction, { passive: true });
+
+    // Monitora o evento scroll para diferenciar scroll do autoplay de scroll do usuário (inercial ou manual)
+    carousel.addEventListener('scroll', () => {
+      if (isProgrammaticScroll) {
+        // Se foi scroll acionado pelo autoplay, apenas limpa a flag
+        isProgrammaticScroll = false;
+      } else {
+        // Se o usuário rolou manualmente, adia imediatamente o autoplay para não bugar a leitura
+        resetAutoPlayTimer();
+      }
     });
 
-    setInterval(() => {
-      if (isHovered) return;
+    function startAutoPlay() {
+      if (autoPlayInterval) clearInterval(autoPlayInterval);
       
-      const maxScroll = carousel.scrollWidth - carousel.clientWidth;
-      if (carousel.scrollLeft >= maxScroll - 1) {
-        carousel.scrollLeft = 0; // Volta para o início
-      } else {
-        carousel.scrollLeft += 0.6; // Deslocamento de 0.6px contínuo e ultra-suave (Marquee moderno)
-      }
-    }, 20); // Executa a 50fps para parecer aceleração gráfica de hardware
+      autoPlayInterval = setInterval(() => {
+        const cards = carousel.querySelectorAll('.subscription-card');
+        if (!cards.length) return;
+
+        const cardWidth = cards[0].offsetWidth + 16; // largura do card + gap (16px)
+        const maxScroll = carousel.scrollWidth - carousel.clientWidth;
+
+        isProgrammaticScroll = true; // Define flag para ignorar o evento scroll disparado por nós
+
+        if (carousel.scrollLeft >= maxScroll - 10) {
+          carousel.scrollTo({ left: 0, behavior: 'smooth' });
+        } else {
+          const nextScrollLeft = Math.ceil(carousel.scrollLeft / cardWidth) * cardWidth + cardWidth;
+          carousel.scrollTo({ left: Math.min(nextScrollLeft, maxScroll), behavior: 'smooth' });
+        }
+      }, 4000); // Avança slide a cada 4 segundos
+    }
+
+    startAutoPlay();
   }
   initSubscriptionsCarousel();
 
