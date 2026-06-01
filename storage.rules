@@ -1,0 +1,25 @@
+rules_version = '2';
+
+service firebase.storage {
+  match /b/{bucket}/o {
+    
+    // Função utilitária para verificar se o usuário está autenticado
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    // Função utilitária para verificar propriedade
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    // Proteção de uploads de avatar
+    match /avatars/{userId}/{allPaths=**} {
+      allow read: if true; // Avatares são públicos para exibição no drawer e perfil
+      // Apenas o próprio usuário ou admin pode subir fotos e gerenciar o arquivo (Lei 12)
+      allow write: if isOwner(userId) 
+                    && request.resource.size <= 2 * 1024 * 1024 // Limite de 2MB (Lei 3)
+                    && request.resource.contentType.matches('image/.*'); // Whitelist de imagem
+    }
+  }
+}

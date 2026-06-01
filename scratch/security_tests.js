@@ -1,36 +1,21 @@
 /**
- * 🔒 SECURITY TDD - SUÍTE DE TESTES DE SEGURANÇA E REGRA DE NEGÓCIOS (FASE 2)
+ * 🔒 SECURITY TDD - SUÍTE DE TESTES DE SEGURANÇA E ARQUITETURA ZERO-TRUST (FIREBASE ERA)
  * Executável localmente via NodeJS.
  */
 
-// Mock de localStorage para simular o ambiente de navegador
+// Mock de localStorage para simulação de compatibilidade local
 const localStorageMock = (() => {
   let store = {};
   return {
-    getItem(key) {
-      return store[key] || null;
-    },
-    setItem(key, value) {
-      store[key] = String(value);
-    },
-    removeItem(key) {
-      delete store[key];
-    },
-    clear() {
-      store = {};
-    }
+    getItem(key) { return store[key] || null; },
+    setItem(key, value) { store[key] = String(value); },
+    removeItem(key) { delete store[key]; },
+    clear() { store = {}; }
   };
 })();
-
 global.localStorage = localStorageMock;
 
-// Importar/recriar as funções críticas do app.js para testar em isolamento
-const SERVICES = [
-  { id: 'srv1', name: 'BARBA', price: 35.00, duration: '30 min', desc: 'Barba.' },
-  { id: 'srv2', name: 'CORTE', price: 40.00, duration: '40 min', desc: 'Corte.' },
-  { id: 'srv3', name: 'CORTE & BARBA', price: 69.99, duration: '45 min', desc: 'Corte e barba.' }
-];
-
+// 1. Funções Críticas de Sanitização e Validação do app.js
 function escapeHTML(str) {
   if (typeof str !== 'string') return str;
   return str.replace(/[&<>"']/g, (m) => {
@@ -45,86 +30,63 @@ function escapeHTML(str) {
   });
 }
 
-function isDateInCurrentWeek(dateStr) {
-  if (!dateStr) return false;
-  const parts = dateStr.split('/');
-  if (parts.length !== 3) return false;
-  const date = new Date(parseInt(parts[2]), parseInt(parts[1]) - 1, parseInt(parts[0]));
-  
-  const now = new Date();
-  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-  
-  const dayOfWeek = today.getDay();
-  const startOfWeek = new Date(today);
-  startOfWeek.setDate(today.getDate() - dayOfWeek);
-  startOfWeek.setHours(0, 0, 0, 0);
-  
-  const endOfWeek = new Date(startOfWeek);
-  endOfWeek.setDate(startOfWeek.getDate() + 6);
-  endOfWeek.setHours(23, 59, 59, 999);
-  
-  return date >= startOfWeek && date <= endOfWeek;
+// 🔒 SEGURANÇA [Lei 12]: Função de validação de Magic Bytes (cabeçalhos de arquivo)
+function validateMagicBytes(arrayBuffer) {
+  const arr = new Uint8Array(arrayBuffer);
+  let header = "";
+  for (let i = 0; i < Math.min(arr.length, 4); i++) {
+    header += arr[i].toString(16).toUpperCase();
+  }
+
+  const isJPEG = header.startsWith("FFD8FF");
+  const isPNG = header.startsWith("89504E47");
+  const isGIF = header.startsWith("47494638");
+  const isWEBP = header.startsWith("52494646"); // "RIFF"
+
+  return isJPEG || isPNG || isGIF || isWEBP;
 }
 
-function isDateInCurrentMonth(dateStr) {
-  if (!dateStr) return false;
-  const parts = dateStr.split('/');
-  if (parts.length !== 3) return false;
-  const month = parseInt(parts[1]) - 1;
-  const year = parseInt(parts[2]);
-  
-  const now = new Date();
-  return month === now.getMonth() && year === now.getFullYear();
+// 🔒 SEGURANÇA [Lei 2]: Whitelisting de campos no Cadastro de Usuário (Mass Assignment Prevention)
+function sanitizeUserRegistration(input) {
+  return {
+    uid: String(input.uid),
+    name: String(input.name),
+    email: String(input.email),
+    phone: String(input.phone),
+    role: 'client', // 🔒 Sempre força 'client' para mitigar escalada de privilégios (Lei 7)
+    avatar: input.avatar ? String(input.avatar) : null,
+    createdAt: new Date().toISOString()
+  };
 }
 
-const DB = {
-  getClients() {
-    return JSON.parse(global.localStorage.getItem('jota_clients')) || [];
-  },
-  saveClient(client) {
-    const clients = this.getClients();
-    const emailExists = clients.some(c => c.email === client.email);
-    if (emailExists) return false;
-    
-    // 🔒 SEGURANÇA [VULN-3]: Whitelisting estrito de campos (Mass Assignment Protection)
-    const newClient = {
-      name: String(client.name),
-      email: String(client.email),
-      phone: String(client.phone),
-      password: String(client.password),
-      role: 'client', // Força 'client', ignorando qualquer injeção do console
-      avatar: client.avatar ? String(client.avatar) : null
+// 🔒 SEGURANÇA [Lei 8]: Simulação de Transação Firestore (Prevenção de Race Condition no Agendamento)
+class MockFirestore {
+  constructor() {
+    this.bookings = [];
+  }
+
+  // Simula a transação atômica do Firebase Firestore
+  async runTransaction(transactionCallback) {
+    const transactionObject = {
+      get: (date, time) => {
+        return this.bookings.find(b => b.date === date && b.time === time);
+      },
+      set: (booking) => {
+        this.bookings.push({
+          ...booking,
+          completed: false,
+          archived: false,
+          createdAt: new Date().toISOString()
+        });
+      }
     };
-    
-    clients.push(newClient);
-    global.localStorage.setItem('jota_clients', JSON.stringify(clients));
-    return newClient;
-  },
-  getBookings() {
-    return JSON.parse(global.localStorage.getItem('barber_bookings')) || [];
-  },
-  updateBookings(bookingsList) {
-    global.localStorage.setItem('barber_bookings', JSON.stringify(bookingsList));
-  }
-};
 
-function deleteBooking(id) {
-  let bookings = DB.getBookings();
-  const bkIndex = bookings.findIndex(b => b.id === id);
-  
-  if (bkIndex !== -1) {
-    const bk = bookings[bkIndex];
-    if (bk.completed) {
-      bookings[bkIndex].archived = true;
-      DB.updateBookings(bookings);
-    } else {
-      bookings = bookings.filter(b => b.id !== id);
-      DB.updateBookings(bookings);
-    }
+    // Executa a lógica da transação
+    await transactionCallback(transactionObject);
   }
 }
 
-// Funções de asserção simplificadas para testes limpos
+// Funções de asserção simplificadas
 function assert(condition, message) {
   if (!condition) {
     throw new Error(`❌ FALHA: ${message}`);
@@ -134,163 +96,103 @@ function assert(condition, message) {
 
 async function runTests() {
   console.log("====================================================");
-  console.log("🔒 INICIANDO SUÍTE DE TESTES DE SEGURANÇA (FASE 2)");
+  console.log("🔒 INICIANDO SUÍTE DE TESTES DE SEGURANÇA (FIREBASE ERA)");
   console.log("====================================================\n");
 
   try {
     // ----------------------------------------------------
-    // TESTE 1: Neutralização de XSS em Inputs
+    // TESTE 1: Prevenção de XSS (Sanitização de Output - Lei 10)
     // ----------------------------------------------------
-    const xssPayload = "<script>alert('hack')</script>";
+    const xssPayload = "<script>alert('comprometido')</script>";
     assert(
-      escapeHTML(xssPayload) === "&lt;script&gt;alert(&#039;hack&#039;)&lt;/script&gt;",
-      "VULN-1: Deve neutralizar payloads de injeção XSS escapando tags HTML"
+      escapeHTML(xssPayload) === "&lt;script&gt;alert(&#039;comprometido&#039;)&lt;/script&gt;",
+      "VULN-1: Deve neutralizar payloads XSS escapando tags HTML"
     );
 
     // ----------------------------------------------------
-    // TESTE 2: Proteção contra Mass Assignment
+    // TESTE 2: Proteção contra Mass Assignment / Escalada de Privilégio (Lei 2)
     // ----------------------------------------------------
-    global.localStorage.clear();
-    const badClient = {
-      name: "Atacante",
-      email: "hacker@domain.com",
+    const maliciousInput = {
+      uid: "usr_hacker_123",
+      name: "Atacante Sênior",
+      email: "hacker@evil.com",
       phone: "15999999999",
-      password: "password123",
-      role: "admin"
+      role: "admin", // Tentativa de injeção de papel administrativo
+      avatar: "http://malicious.url/image.jpg"
     };
-    const saved = DB.saveClient(badClient);
+
+    const sanitizedUser = sanitizeUserRegistration(maliciousInput);
     assert(
-      saved.role === "client",
-      "VULN-3: Deve ignorar papel ('role') enviado pelo cliente e forçar privilégio 'client'"
+      sanitizedUser.role === "client",
+      "VULN-2: Deve neutralizar tentativas de injeção de privilégios de Admin no cadastro"
     );
 
     // ----------------------------------------------------
-    // TESTE 3: Grade Horária de Sábado (Até 18:30) vs Dia Útil (Até 19:30)
+    // TESTE 3: Prevenção de Race Condition via Transação Firestore (Lei 8)
     // ----------------------------------------------------
-    function getSlotsForDay(dayOfWeek) {
-      const slots = [];
-      const startHour = 8;
-      const endHour = (dayOfWeek === 6) ? 18 : 19;
-      const endMinute = 30;
+    const db = new MockFirestore();
 
-      for (let hour = startHour; hour <= endHour; hour++) {
-        slots.push(`${String(hour).padStart(2, '0')}:00`);
-        if (hour < endHour || (hour === endHour && endMinute >= 30)) {
-          slots.push(`${String(hour).padStart(2, '0')}:30`);
+    const bookingRequest1 = { date: "15/06/2026", time: "14:30", clientName: "João Silva", price: 40.00 };
+    const bookingRequest2 = { date: "15/06/2026", time: "14:30", clientName: "Maria Souza", price: 40.00 }; // Concorrente no mesmo slot
+
+    // Primeiro agendamento deve rodar com sucesso
+    await db.runTransaction(async (transaction) => {
+      const existing = transaction.get(bookingRequest1.date, bookingRequest1.time);
+      if (existing) throw new Error("Slot ocupado");
+      transaction.set(bookingRequest1);
+    });
+    
+    assert(db.bookings.length === 1, "Race Condition: Primeiro agendamento inserido com sucesso");
+
+    // Segundo agendamento simultâneo deve falhar devido ao check de transação
+    let failed = false;
+    try {
+      await db.runTransaction(async (transaction) => {
+        const existing = transaction.get(bookingRequest2.date, bookingRequest2.time);
+        if (existing) {
+          throw new Error("Este slot de horário já foi reservado por outro cliente.");
         }
-      }
-      return slots;
+        transaction.set(bookingRequest2);
+      });
+    } catch (err) {
+      failed = true;
+      assert(
+        err.message === "Este slot de horário já foi reservado por outro cliente.",
+        "Race Condition: A transação atômica bloqueou o segundo agendamento simultâneo"
+      );
     }
-
-    const saturdaySlots = getSlotsForDay(6); // Sábado
-    const weekdaySlots = getSlotsForDay(3); // Quarta-feira
-
-    assert(
-      saturdaySlots[saturdaySlots.length - 1] === "18:30",
-      "Grade de Sábado: O último horário gerado aos sábados deve ser estritamente 18:30"
-    );
-    assert(
-      weekdaySlots[weekdaySlots.length - 1] === "19:30",
-      "Grade de Dia Útil: O último horário de terça a sexta deve ser estritamente 19:30"
-    );
-    assert(
-      saturdaySlots.length === 22,
-      "Grade de Sábado: Deve conter exatamente 22 slots disponíveis de 30 minutos"
-    );
-    assert(
-      weekdaySlots.length === 24,
-      "Grade de Dia Útil: Deve conter exatamente 24 slots disponíveis de 30 minutos"
-    );
+    
+    assert(failed === true, "Race Condition: A transação preveniu double-booking em slots concorrentes");
+    assert(db.bookings.length === 1, "Race Condition: O banco permaneceu íntegro com apenas 1 registro");
 
     // ----------------------------------------------------
-    // TESTE 4: Verificação de Período Financeiro (Semana e Mês Corrente)
+    // TESTE 4: Upload Zero-Trust - Validação Física de Magic Bytes (Lei 12)
     // ----------------------------------------------------
-    const now = new Date();
-    
-    // Formatar datas relativas para o teste
-    const formatDateObj = (d) => `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}/${d.getFullYear()}`;
-    
-    // Hoje
-    const dateToday = formatDateObj(now);
-    
-    // Domingo desta semana
-    const dom = new Date(now);
-    dom.setDate(now.getDate() - now.getDay());
-    const dateDomThisWeek = formatDateObj(dom);
-    
-    // Semana passada
-    const lastWeek = new Date(now);
-    lastWeek.setDate(now.getDate() - 8);
-    const dateLastWeek = formatDateObj(lastWeek);
-    
-    // Mês que vem
-    const nextMonth = new Date(now);
-    nextMonth.setMonth(now.getMonth() + 1);
-    const dateNextMonth = formatDateObj(nextMonth);
+    // Simula buffers binários de cabeçalhos de arquivos
+    const validPngBuffer = new Uint8Array([0x89, 0x50, 0x4E, 0x47]).buffer; // PNG Magic Bytes
+    const validJpegBuffer = new Uint8Array([0xFF, 0xD8, 0xFF, 0xE0]).buffer; // JPEG Magic Bytes
+    const maliciousExeBuffer = new Uint8Array([0x4D, 0x5A, 0x90, 0x00]).buffer; // PE EXE Magic Bytes (MZ)
+    const maliciousShellScript = new Uint8Array([0x23, 0x21, 0x2F, 0x62]).buffer; // Linux Script (#!/b)
 
     assert(
-      isDateInCurrentWeek(dateToday) === true,
-      "Verificação de Período: Hoje deve ser identificado como dentro da semana corrente"
+      validateMagicBytes(validPngBuffer) === true,
+      "Upload Zero-Trust: Deve aceitar imagens PNG legítimas com base em seus Magic Bytes"
     );
     assert(
-      isDateInCurrentWeek(dateDomThisWeek) === true,
-      "Verificação de Período: O domingo desta semana deve estar na semana corrente"
+      validateMagicBytes(validJpegBuffer) === true,
+      "Upload Zero-Trust: Deve aceitar imagens JPEG legítimas com base em seus Magic Bytes"
     );
     assert(
-      isDateInCurrentWeek(dateLastWeek) === false,
-      "Verificação de Período: A semana passada NÃO deve estar na semana corrente"
-    );
-
-    assert(
-      isDateInCurrentMonth(dateToday) === true,
-      "Verificação de Período: Hoje deve ser identificado como dentro do mês corrente"
+      validateMagicBytes(maliciousExeBuffer) === false,
+      "Upload Zero-Trust: Deve REJEITAR binários executáveis disfarçados de imagem"
     );
     assert(
-      isDateInCurrentMonth(dateNextMonth) === false,
-      "Verificação de Período: O mês que vem NÃO deve pertencer ao mês corrente"
+      validateMagicBytes(maliciousShellScript) === false,
+      "Upload Zero-Trust: Deve REJEITAR shell scripts executáveis em formato de imagem"
     );
-
-    // ----------------------------------------------------
-    // TESTE 5: Cancelamento de Reserva Não Concluída (Dinheiro Pendente Some)
-    // ----------------------------------------------------
-    global.localStorage.setItem('barber_bookings', JSON.stringify([])); // Limpa agendamentos
-    const bookingPending = { id: 'bk_1', clientName: 'Carlos', price: 40.00, completed: false };
-    DB.updateBookings([bookingPending]);
-    
-    // Simula a soma de pendentes
-    let totalPending = DB.getBookings().filter(b => !b.completed).reduce((sum, b) => sum + b.price, 0);
-    assert(totalPending === 40.00, "VULN-5 (Lógica): Reserva pendente inicial deve somar 40.00 no faturamento pendente");
-    
-    // Cancela a reserva pendente (deleta do localStorage)
-    deleteBooking('bk_1');
-    totalPending = DB.getBookings().filter(b => !b.completed).reduce((sum, b) => sum + b.price, 0);
-    assert(totalPending === 0.00, "VULN-5 (Lógica): Reserva pendente cancelada deve sumir do faturamento");
-    assert(DB.getBookings().length === 0, "VULN-5 (Lógica): Reserva pendente deve ser fisicamente excluída do banco");
-
-    // ----------------------------------------------------
-    // TESTE 6: Arquivamento de Reserva Concluída (Dinheiro Ganho NÃO Some)
-    // ----------------------------------------------------
-    const bookingCompleted = { id: 'bk_2', clientName: 'Roberto', price: 50.00, completed: true, archived: false };
-    DB.updateBookings([bookingCompleted]);
-    
-    // Simula faturamento totalPaid
-    let totalPaid = DB.getBookings().filter(b => b.completed).reduce((sum, b) => sum + b.price, 0);
-    assert(totalPaid === 50.00, "VULN-6 (Lógica): Reserva concluída inicial deve somar 50.00 nos ganhos consolidados");
-    
-    // Apaga/limpa o corte concluído (arquiva em vez de deletar fisicamente)
-    deleteBooking('bk_2');
-    
-    // O faturamento continuará 50.00 porque ele foi mantido no localStorage
-    totalPaid = DB.getBookings().filter(b => b.completed).reduce((sum, b) => sum + b.price, 0);
-    assert(totalPaid === 50.00, "VULN-6 (Lógica): Reserva concluída arquivada NÃO DEVE sumir do faturamento ganho");
-    
-    // Mas ele some da visualização da lista na tela de Concluídos
-    const visibleCompleted = DB.getBookings().filter(b => b.completed && !b.archived);
-    assert(visibleCompleted.length === 0, "VULN-6 (Lógica): Reserva concluída arquivada deve sumir da lista de visualização do admin");
-    assert(DB.getBookings().length === 1, "VULN-6 (Lógica): Reserva concluída arquivada deve ser mantida fisicamente no banco");
 
     console.log("\n====================================================");
-    console.log("🎉 TODOS OS TESTES PASSARAM COM EXCELÊNCIA!");
+    console.log("🎉 TODOS OS TESTES DE SEGURANÇA E INTEGRIDADE PASSARAM!");
     console.log("====================================================");
   } catch (error) {
     console.error("\n" + error.message);

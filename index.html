@@ -740,7 +740,20 @@
 
   </div>
 
+  <!-- Spinner Overlay Global (Carregamento de Altíssimo Luxo) -->
+  <div id="loading-overlay-global" class="fixed inset-0 z-[9999] bg-black/75 backdrop-blur-md flex flex-col justify-center items-center opacity-0 pointer-events-none transition-all duration-300">
+    <div class="relative w-16 h-16 flex justify-center items-center">
+      <!-- Anel externo giratório de luxo -->
+      <div class="absolute inset-0 rounded-full border-2 border-zinc-800 border-t-gold-accent animate-spin"></div>
+      <!-- Anel interno giratório oposto -->
+      <div class="absolute w-10 h-10 rounded-full border-2 border-zinc-900 border-b-barber-red animate-[spin_1.5s_linear_infinite_reverse]"></div>
+      <!-- Ícone decorativo estático no centro -->
+      <i class="fa-solid fa-scissors text-gold-accent text-sm"></i>
+    </div>
+    <p id="loading-overlay-text" class="font-cinzel text-xs tracking-[3px] text-zinc-400 font-semibold uppercase mt-6">Processando...</p>
+  </div>
+
   <!-- Lógica Principal do App -->
-  <script src="app.js"></script>
+  <script src="app.js" type="module"></script>
 </body>
 </html>

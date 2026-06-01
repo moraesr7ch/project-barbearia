@@ -1,5 +1,6 @@
 # 🔒 ARQUIVOS DE CONFIGURAÇÃO E SEGREDOS (Lei 11 - APPSEC SÊNIOR)
 .env
+firebase-config.js
 .env.local
 .env.development.local
 .env.test.local

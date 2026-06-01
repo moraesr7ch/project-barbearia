@@ -1,0 +1,69 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Função utilitária para verificar se o usuário está autenticado
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    // Função utilitária para verificar se o usuário é dono do documento/recurso
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    // Função utilitária para obter os dados do usuário autenticado e verificar se é admin
+    function isAdmin() {
+      return isAuthenticated() && 
+        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin';
+    }
+
+    // Coleção users (Contas de Clientes e Admins)
+    match /users/{userId} {
+      allow read: if isOwner(userId) || isAdmin();
+      // Cadastro inicial permite a qualquer usuário autenticado criar seu perfil (role deve ser estritamente 'client' para prevenir escalada)
+      allow create: if isOwner(userId) && request.resource.data.role == 'client';
+      // Admin pode criar qualquer usuário (incluindo outros admins)
+      allow create: if isAdmin();
+      allow update: if isOwner(userId) && request.resource.data.role == resource.data.role || isAdmin();
+      allow delete: if isAdmin();
+
+      // Subcoleção de metadados de arquivos enviados (uploads)
+      match /files/{fileId} {
+        allow read, write: if isOwner(userId) || isAdmin();
+      }
+    }
+
+    // Coleção bookings (Agendamentos)
+    match /bookings/{bookingId} {
+      allow read: if isAdmin() || (isAuthenticated() && resource.data.clientUid == request.auth.uid);
+      // Prevenir Mass Assignment e garantir BOLA/IDOR protection (Leis 2 e 5)
+      allow create: if isAuthenticated() && request.resource.data.clientUid == request.auth.uid;
+      allow create: if isAdmin();
+      // Apenas dono ou admin pode atualizar/cancelar
+      allow update, delete: if isAdmin() || (isAuthenticated() && resource.data.clientUid == request.auth.uid);
+    }
+
+    // Coleção reviews (Avaliações de Clientes)
+    match /reviews/{reviewId} {
+      allow read: if true; // Público por design
+      // Apenas usuários autenticados podem criar avaliações reais
+      allow create: if isAuthenticated() && request.resource.data.clientUid == request.auth.uid;
+      allow update, delete: if isAdmin();
+    }
+
+    // Coleção blocked_dates (Datas Bloqueadas para Agendamentos)
+    match /blocked_dates/{dateId} {
+      allow read: if true; // Público para exibição no calendário
+      allow write: if isAdmin(); // Apenas administrador pode bloquear/desbloquear datas
+    }
+
+    // Coleção studio_config (Configurações Globais como Status e Nota do Estúdio)
+    match /studio_config/{configId} {
+      allow read: if true; // Público para exibição na Home
+      allow write: if isAdmin(); // Apenas admin pode alterar
+    }
+  }
+}
