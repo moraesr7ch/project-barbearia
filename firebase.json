@@ -1,0 +1,30 @@
+{
+  "hosting": {
+    "site": "jotagaahbs",
+    "public": ".",
+    "ignore": [
+      "firebase.json",
+      "**/.*",
+      "**/node_modules/**",
+      "firestore.rules",
+      "storage.rules",
+      "scratch/**",
+      ".gitignore",
+      "package.json",
+      "package-lock.json",
+      "firebase-config.example.js"
+    ],
+    "rewrites": [
+      {
+        "source": "**",
+        "destination": "/index.html"
+      }
+    ]
+  },
+  "firestore": {
+    "rules": "firestore.rules"
+  },
+  "storage": {
+    "rules": "storage.rules"
+  }
+}

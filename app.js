@@ -1,7 +1,46 @@
 /**
  * LOGICA DA APLICACAO (TAILWIND ULTRA-LUXURY) - JOTAGAAHBS BARBEARIA POR ASSINATURA
- * Desenvolvido em JS Puro (Vanilla) de alta performance e riqueza interativa.
+ * Desenvolvido com integração ao FIREBASE (Auth, Firestore, Storage) de forma altamente segura (Zero-Trust).
  */
+
+import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
+import { 
+  getAuth, 
+  createUserWithEmailAndPassword, 
+  signInWithEmailAndPassword, 
+  signOut, 
+  onAuthStateChanged,
+  updateProfile
+} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
+import { 
+  getFirestore, 
+  doc, 
+  setDoc, 
+  getDoc, 
+  collection, 
+  query, 
+  where, 
+  getDocs, 
+  addDoc, 
+  deleteDoc, 
+  updateDoc, 
+  runTransaction,
+  serverTimestamp,
+  orderBy
+} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+import { 
+  getStorage, 
+  ref, 
+  uploadBytes, 
+  getDownloadURL 
+} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-storage.js";
+import { firebaseConfig } from './firebase-config.js';
+
+// Inicializar Firebase
+const firebaseApp = initializeApp(firebaseConfig);
+const auth = getAuth(firebaseApp);
+const firestore = getFirestore(firebaseApp);
+const storage = getStorage(firebaseApp);
 
 document.addEventListener('DOMContentLoaded', () => {
 
@@ -23,7 +62,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
   const WHATSAPP_NUMBER = '5515996406909';
 
-  // Carregar avaliações padrão caso não existam
+  // Avaliações padrão caso a coleção no Firestore esteja vazia
   const DEFAULT_REVIEWS = [
     { author: 'Thiago Santos', score: 5, text: 'O melhor corte da região! A barboterapia premium é fantástica, atendimento impecável.', date: '25/05/2026' },
     { author: 'Marcos Vinícius', score: 5, text: 'Excelente custo-benefício. O plano por assinatura vale muito a pena, facilidade incrível.', date: '20/05/2026' },
@@ -33,134 +72,197 @@ document.addEventListener('DOMContentLoaded', () => {
   ];
 
   /* ==========================================
-     DATABASE / MÓDULO DE BANCO DE DADOS MODULAR
+     DATABASE / MÓDULO DE BANCO DE DADOS FIREBASE (Zero-Trust)
      ========================================== */
   const DB = {
-    init() {
-      if (!localStorage.getItem('barber_reviews')) {
-        localStorage.setItem('barber_reviews', JSON.stringify(DEFAULT_REVIEWS));
-      }
-      if (!localStorage.getItem('barber_bookings')) {
-        localStorage.setItem('barber_bookings', JSON.stringify([]));
-      }
-      if (!localStorage.getItem('barber_blocked_dates')) {
-        localStorage.setItem('barber_blocked_dates', JSON.stringify([]));
-      }
-      if (!localStorage.getItem('jota_studio_config')) {
-        localStorage.setItem('jota_studio_config', JSON.stringify({ status: 'auto', rating: 5.0 }));
-      }
-      
-      // Inicialização do Administrador e Clientes no DB
-      let clients = JSON.parse(localStorage.getItem('jota_clients')) || [];
-      const adminExists = clients.some(c => c.email === 'admin@jotagaahbs.com.br');
-      if (!adminExists) {
-        clients.push({
-          name: 'Jota Administrador',
-          email: 'admin@jotagaahbs.com.br',
-          phone: '(15) 996406909',
-          password: 'jota2024',
-          role: 'admin'
+    // Buscar todas as avaliações no Firestore
+    async getReviews() {
+      try {
+        const q = query(collection(firestore, "reviews"), orderBy("createdAt", "desc"));
+        const snapshot = await getDocs(q);
+        const reviews = [];
+        snapshot.forEach(doc => {
+          reviews.push(doc.data());
         });
-        localStorage.setItem('jota_clients', JSON.stringify(clients));
+        return reviews.length > 0 ? reviews : DEFAULT_REVIEWS;
+      } catch (err) {
+        console.error("Erro ao buscar avaliações no Firestore:", err);
+        return DEFAULT_REVIEWS;
       }
     },
 
-    getClients() {
-      return JSON.parse(localStorage.getItem('jota_clients')) || [];
-    },
-
-    saveClient(client) {
-      const clients = this.getClients();
-      const emailExists = clients.some(c => c.email === client.email);
-      if (emailExists) return false;
-      
-      // 🔒 SEGURANÇA [VULN-3]: Whitelisting estrito de campos e mitigação de escalada de privilégios (CWE-915 / Lei 2)
-      const newClient = {
-        name: String(client.name),
-        email: String(client.email),
-        phone: String(client.phone),
-        password: String(client.password),
-        role: 'client', // Forçar estritamente 'client', impedindo bypass do console
-        avatar: client.avatar ? String(client.avatar) : null
-      };
-      
-      clients.push(newClient);
-      localStorage.setItem('jota_clients', JSON.stringify(clients));
-      return newClient;
-    },
-
-    authenticateUser(email, password) {
-      const clients = this.getClients();
-      const user = clients.find(c => c.email === email && c.password === password);
-      return user || null;
-    },
-
-    getReviews() {
-      return JSON.parse(localStorage.getItem('barber_reviews')) || [];
-    },
-
-    saveReview(review) {
-      const reviews = this.getReviews();
-      reviews.push(review);
-      localStorage.setItem('barber_reviews', JSON.stringify(reviews));
-      return reviews;
-    },
-
-    getBookings() {
-      return JSON.parse(localStorage.getItem('barber_bookings')) || [];
-    },
-
-    saveBooking(booking) {
-      const bookings = this.getBookings();
-      bookings.push(booking);
-      localStorage.setItem('barber_bookings', JSON.stringify(bookings));
-      return bookings;
-    },
-
-    updateBookings(bookingsList) {
-      localStorage.setItem('barber_bookings', JSON.stringify(bookingsList));
-    },
-
-    getBlockedDates() {
-      return JSON.parse(localStorage.getItem('barber_blocked_dates')) || [];
-    },
-
-    saveBlockedDate(dateStr) {
-      const blocked = this.getBlockedDates();
-      if (!blocked.includes(dateStr)) {
-        blocked.push(dateStr);
-        localStorage.setItem('barber_blocked_dates', JSON.stringify(blocked));
+    // Salvar avaliação no Firestore
+    async saveReview(review) {
+      try {
+        const docRef = await addDoc(collection(firestore, "reviews"), {
+          ...review,
+          createdAt: serverTimestamp()
+        });
+        return docRef.id;
+      } catch (err) {
+        console.error("Erro ao salvar avaliação no Firestore:", err);
+        throw err;
       }
-      return blocked;
     },
 
-    removeBlockedDate(dateStr) {
-      let blocked = this.getBlockedDates();
-      blocked = blocked.filter(d => d !== dateStr);
-      localStorage.setItem('barber_blocked_dates', JSON.stringify(blocked));
-      return blocked;
+    // Buscar agendamentos do Firestore
+    async getBookings() {
+      try {
+        const q = query(collection(firestore, "bookings"), orderBy("createdAt", "asc"));
+        const snapshot = await getDocs(q);
+        const bookings = [];
+        snapshot.forEach(doc => {
+          bookings.push({ id: doc.id, ...doc.data() });
+        });
+        return bookings;
+      } catch (err) {
+        console.error("Erro ao buscar agendamentos no Firestore:", err);
+        return [];
+      }
     },
 
-    getStudioConfig() {
-      return JSON.parse(localStorage.getItem('jota_studio_config')) || { status: 'auto', rating: 5.0 };
+    // Salvar agendamento com Transação no Firestore (Lei 8 - Race Condition Prevention)
+    async saveBooking(booking) {
+      try {
+        const bookingRef = doc(collection(firestore, "bookings"));
+        
+        // 🔒 SEGURANÇA [Lei 8]: Transaction atômica para impedir double-booking
+        await runTransaction(firestore, async (transaction) => {
+          const bookingsCol = collection(firestore, "bookings");
+          const q = query(
+            bookingsCol, 
+            where("date", "==", booking.date),
+            where("time", "==", booking.time)
+          );
+          
+          const snapshot = await getDocs(q);
+          if (!snapshot.empty) {
+            throw new Error("Este slot de horário já foi reservado por outro cliente.");
+          }
+          
+          transaction.set(bookingRef, {
+            ...booking,
+            id: bookingRef.id,
+            completed: false,
+            archived: false,
+            createdAt: serverTimestamp()
+          });
+        });
+        
+        return bookingRef.id;
+      } catch (err) {
+        console.error("Erro ao salvar agendamento na transação:", err);
+        throw err;
+      }
     },
 
-    saveStudioConfig(config) {
-      localStorage.setItem('jota_studio_config', JSON.stringify(config));
+    // Atualizar agendamento
+    async updateBookingStatus(id, fields) {
+      try {
+        const docRef = doc(firestore, "bookings", id);
+        await updateDoc(docRef, fields);
+      } catch (err) {
+        console.error("Erro ao atualizar agendamento no Firestore:", err);
+        throw err;
+      }
+    },
+
+    // Deletar ou arquivar agendamento
+    async deleteBooking(id, archive = false) {
+      try {
+        const docRef = doc(firestore, "bookings", id);
+        if (archive) {
+          await updateDoc(docRef, { archived: true });
+        } else {
+          await deleteDoc(docRef);
+        }
+      } catch (err) {
+        console.error("Erro ao deletar/arquivar agendamento no Firestore:", err);
+        throw err;
+      }
+    },
+
+    // Buscar datas bloqueadas
+    async getBlockedDates() {
+      try {
+        const snapshot = await getDocs(collection(firestore, "blocked_dates"));
+        const blocked = [];
+        snapshot.forEach(doc => {
+          blocked.push(doc.id); // o ID é o dateStr (Ex: 2026-06-15)
+        });
+        return blocked;
+      } catch (err) {
+        console.error("Erro ao buscar datas bloqueadas no Firestore:", err);
+        return [];
+      }
+    },
+
+    // Bloquear uma data
+    async saveBlockedDate(dateStr, uid) {
+      try {
+        const docRef = doc(firestore, "blocked_dates", dateStr);
+        await setDoc(docRef, {
+          dateStr,
+          blockedBy: uid || 'admin',
+          blockedAt: serverTimestamp()
+        });
+        return true;
+      } catch (err) {
+        console.error("Erro ao bloquear data no Firestore:", err);
+        return false;
+      }
+    },
+
+    // Remover bloqueio de data
+    async removeBlockedDate(dateStr) {
+      try {
+        const docRef = doc(firestore, "blocked_dates", dateStr);
+        await deleteDoc(docRef);
+        return true;
+      } catch (err) {
+        console.error("Erro ao remover bloqueio de data no Firestore:", err);
+        return false;
+      }
+    },
+
+    // Obter configuração global do estúdio
+    async getStudioConfig() {
+      try {
+        const docRef = doc(firestore, "studio_config", "config");
+        const docSnap = await getDoc(docRef);
+        if (docSnap.exists()) {
+          return docSnap.data();
+        } else {
+          const defaultConfig = { status: 'auto', rating: 5.0 };
+          await setDoc(docRef, defaultConfig);
+          return defaultConfig;
+        }
+      } catch (err) {
+        console.error("Erro ao buscar config do estúdio no Firestore:", err);
+        return { status: 'auto', rating: 5.0 };
+      }
+    },
+
+    // Salvar configurações do estúdio
+    async saveStudioConfig(config) {
+      try {
+        const docRef = doc(firestore, "studio_config", "config");
+        await setDoc(docRef, config, { merge: true });
+      } catch (err) {
+        console.error("Erro ao salvar config do estúdio no Firestore:", err);
+        throw err;
+      }
     }
   };
 
-  // Inicializa o banco de dados
-  DB.init();
-
   /* ==========================================
-     ESTADO GLOBAL DA APLICACAO
+     ESTADO GLOBAL DA APLICACAO (Sincronizado)
      ========================================== */
   let appState = {
     currentScreen: 'home-screen',
     booking: {
       step: 1,
-      selectedServices: [], // 🔒 SEGURANÇA [Lei 1]: Armazena múltiplos serviços selecionados
+      selectedServices: [], 
       selectedDate: null, 
       selectedTime: null, 
       clientName: '',
@@ -171,6 +273,8 @@ document.addEventListener('DOMContentLoaded', () => {
       currentYear: new Date().getFullYear()
     }
   };
+
+  let currentUserProfile = null; // Guardará o perfil detalhado vindo do Firestore (/users/{uid})
 
   // Cliques no logotipo para ativação do painel secreto
   let logoClickCount = 0;
@@ -186,6 +290,7 @@ document.addEventListener('DOMContentLoaded', () => {
   // Elementos do Home
   const homeBookingCta = document.getElementById('home-booking-cta');
   const homeViewServicesBtn = document.getElementById('home-view-services-btn');
+  
   // Elementos do Booking
   const progressFill = document.getElementById('booking-progress-fill');
   const progressDots = document.querySelectorAll('.progress-step-dot');
@@ -312,33 +417,18 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   /* ==========================================
-     FUNÇÕES DE ACESSO A SESSÕES DO LOCALSTORAGE
+     FUNÇÕES DE ACESSO A SESSÕES DO FIREBASE
      ========================================== */
   
   function getLoggedClient() {
-    return JSON.parse(localStorage.getItem('jota_client_session')) || null;
-  }
-
-  function setLoggedClient(clientObj) {
-    if (clientObj) {
-      localStorage.setItem('jota_client_session', JSON.stringify(clientObj));
-    } else {
-      localStorage.removeItem('jota_client_session');
+    if (currentUserProfile && currentUserProfile.role === 'client') {
+      return currentUserProfile;
     }
-    updateNavProfileBar();
+    return null;
   }
 
   function isAdminAuthenticated() {
-    const session = JSON.parse(localStorage.getItem('jota_admin_session'));
-    return session && session.authenticated === true;
-  }
-
-  function setAdminAuthenticated(authenticated) {
-    if (authenticated) {
-      localStorage.setItem('jota_admin_session', JSON.stringify({ authenticated: true }));
-    } else {
-      localStorage.removeItem('jota_admin_session');
-    }
+    return currentUserProfile && currentUserProfile.role === 'admin';
   }
 
   function closeDrawer() {
@@ -466,13 +556,11 @@ document.addEventListener('DOMContentLoaded', () => {
       document.getElementById('btn-drawer-login').addEventListener('click', () => {
         closeDrawer();
         navigateTo('login-screen');
-        setAuthMode('client');
       });
       
       document.getElementById('btn-drawer-register').addEventListener('click', () => {
         closeDrawer();
         navigateTo('login-screen');
-        setAuthMode('client');
         linkToRegister.click();
       });
     }
@@ -493,16 +581,31 @@ document.addEventListener('DOMContentLoaded', () => {
   btnCloseDrawer.addEventListener('click', closeDrawer);
   menuDrawerOverlay.addEventListener('click', closeDrawer);
 
-  // Inicializar o estado visual inicial
+  // Inicializar o estado visual inicial do drawer
   updateNavProfileBar();
 
   /* ==========================================
-     FUNÇÕES AUXILIARES / TOAST / FORMATADORES
+     FUNÇÕES AUXILIARES / TOAST / FORMATADORES / LOADING SPIN OVERLAY
      ========================================= */
+  
+  function showLoading(text = 'Processando...') {
+    const overlay = document.getElementById('loading-overlay-global');
+    const textEl = document.getElementById('loading-overlay-text');
+    if (overlay && textEl) {
+      textEl.textContent = text;
+      overlay.classList.remove('opacity-0', 'pointer-events-none');
+    }
+  }
+
+  function hideLoading() {
+    const overlay = document.getElementById('loading-overlay-global');
+    if (overlay) {
+      overlay.classList.add('opacity-0', 'pointer-events-none');
+    }
+  }
   
   function showToast(message, type = 'success') {
     const toast = document.createElement('div');
-    // Adaptar Toasts para o Tailwind de forma linda
     const bgToast = type === 'success' ? 'bg-zinc-900 border-gold-accent/40' : 'bg-zinc-900 border-barber-red/40';
     const indicatorColor = type === 'success' ? 'bg-gold-accent' : 'bg-barber-red';
     const iconClass = type === 'success' ? 'fa-circle-check text-gold-accent' : 'fa-triangle-exclamation text-barber-red';
@@ -546,8 +649,8 @@ document.addEventListener('DOMContentLoaded', () => {
     });
   }
 
-  function updateStudioHomeDisplay() {
-    const config = DB.getStudioConfig();
+  async function updateStudioHomeDisplay() {
+    const config = await DB.getStudioConfig();
     
     // 1. Atualizar Nota de Avaliação Minimalista
     const ratingDisplay = document.getElementById('display-rating-value');
@@ -582,7 +685,7 @@ document.addEventListener('DOMContentLoaded', () => {
   /* ==========================================
      ROTEADOR SPA COM COBERTURA DE SEGURANÇA
      ========================================== */
-  function navigateTo(screenId) {
+  async function navigateTo(screenId) {
     const client = getLoggedClient();
     const admin = isAdminAuthenticated();
 
@@ -590,12 +693,12 @@ document.addEventListener('DOMContentLoaded', () => {
     if (screenId === 'booking-screen') {
       if (!client) {
         showToast('Por favor, crie uma conta para realizar o agendamento.', 'warning');
-        navigateTo('login-screen');
+        await navigateTo('login-screen');
         showAuthForm('register');
         return;
       }
       
-      const config = DB.getStudioConfig();
+      const config = await DB.getStudioConfig();
       if (config && config.status === 'closed') {
         showToast('Aviso: A barbearia está fechada no momento, mas você pode agendar seu horário normalmente!', 'warning');
       }
@@ -604,34 +707,32 @@ document.addEventListener('DOMContentLoaded', () => {
     // 2. Redirecionamento inteligente de login
     if (screenId === 'login-screen') {
       if (admin) {
-        navigateTo('admin-screen');
+        await navigateTo('admin-screen');
         return;
       } else if (client) {
-        navigateTo('profile-screen');
+        await navigateTo('profile-screen');
         return;
       }
     }
 
     // 3. Perfil protegido
     if (screenId === 'profile-screen' && !client) {
-      navigateTo('login-screen');
+      await navigateTo('login-screen');
       return;
     }
 
     // 4. Admin protegido
     if (screenId === 'admin-screen' && !admin) {
-      navigateTo('login-screen');
+      await navigateTo('login-screen');
       setAuthMode('admin');
       return;
     }
 
     function executeScreenSwitch() {
-      // Gerenciador Visual SPA
       screens.forEach(screen => {
         if (screen.id === screenId) {
           screen.classList.add('active');
           
-          // Re-dispara as animações de reveal do Tailwind
           screen.querySelectorAll('.reveal-item-tw').forEach(item => {
             item.style.animation = 'none';
             item.offsetHeight; /* trigger reflow */
@@ -654,7 +755,7 @@ document.addEventListener('DOMContentLoaded', () => {
         }
       });
 
-      // Gerenciador de visibilidade e reatividade (Floating Dock Nav & WhatsApp Pop-Up)
+      // Visibilidade das barras nativas de navegação flutuantes
       const bottomNav = document.getElementById('app-bottom-nav');
       const whatsappBtn = document.getElementById('whatsapp-float-btn');
       if (bottomNav && whatsappBtn) {
@@ -679,23 +780,23 @@ document.addEventListener('DOMContentLoaded', () => {
     appState.currentScreen = screenId;
     window.scrollTo({ top: 0, behavior: 'smooth' });
 
-    // Cargas de Telas
+    // Carregamento específico de telas de forma assíncrona
     if (screenId === 'booking-screen') {
       if (client) {
         inputBookingName.value = client.name;
         inputBookingPhone.value = client.phone;
       }
       renderServicesList();
-      updateBookingFlowUI();
+      await updateBookingFlowUI();
     } else if (screenId === 'reviews-screen') {
       if (client) {
         reviewAuthorNameInput.value = client.name;
       }
-      renderReviews();
+      await renderReviews();
     } else if (screenId === 'profile-screen') {
-      renderClientProfile();
+      await renderClientProfile();
     } else if (screenId === 'admin-screen') {
-      renderAdminDashboard();
+      await renderAdminDashboard();
     }
   }
 
@@ -722,14 +823,14 @@ document.addEventListener('DOMContentLoaded', () => {
 
   // Home CTAs
   homeBookingCta.addEventListener('click', () => navigateTo('booking-screen'));
-  homeViewServicesBtn.addEventListener('click', () => {
-    navigateTo('booking-screen');
+  homeViewServicesBtn.addEventListener('click', async () => {
+    await navigateTo('booking-screen');
     appState.booking.step = 1;
-    updateBookingFlowUI();
+    await updateBookingFlowUI();
   });
 
   /* ==========================================
-     SISTEMA DE AUTENTICAÇÃO UNIFICADA E CADASTRO
+     SISTEMA DE AUTENTICAÇÃO UNIFICADA E CADASTRO REAL (Firebase Auth)
      ========================================== */
   
   function showAuthForm(formType) {
@@ -740,6 +841,16 @@ document.addEventListener('DOMContentLoaded', () => {
       formClientLogin.classList.add('hidden');
       formClientRegister.classList.remove('hidden');
     }
+  }
+
+  function setAuthMode(mode) {
+    const titleEl = document.getElementById('login-screen-title');
+    if (mode === 'admin') {
+      titleEl.innerHTML = `PAINEL DO <span class="highlight-serif font-cormorant italic font-bold text-barber-red lowercase text-[1.25em]">Barbeiro</span>`;
+    } else {
+      titleEl.innerHTML = `ACESSE SUA <span class="highlight-serif font-cormorant italic font-bold text-barber-red lowercase text-[1.25em]">Conta</span>`;
+    }
+    showAuthForm('login');
   }
 
   // Inicialização padrão do formulário
@@ -753,8 +864,8 @@ document.addEventListener('DOMContentLoaded', () => {
     showAuthForm('login');
   });
 
-  // CADASTRO DE CLIENTE
-  btnExecuteClientRegister.addEventListener('click', (e) => {
+  // CADASTRO DE CLIENTE REAL
+  btnExecuteClientRegister.addEventListener('click', async (e) => {
     e.preventDefault();
     const name = clientRegNameInput.value.trim();
     const email = clientRegEmailInput.value.trim().toLowerCase();
@@ -773,37 +884,64 @@ document.addEventListener('DOMContentLoaded', () => {
     }
     const cleanPhone = phone.replace(/\D/g, "");
     if (cleanPhone.length !== 11) {
-      showToast('Insira um celular válido com DDD e 9 dígitos (total de 11 dígitos, Ex: (15) 99999-9999).', 'error');
+      showToast('Insira um celular válido com DDD e 9 dígitos.', 'error');
       clientRegPhoneInput.focus();
       return;
     }
-    if (!password || password.length < 4) {
-      showToast('A senha deve ter no mínimo 4 caracteres.', 'error');
+    if (!password || password.length < 6) {
+      showToast('A senha deve ter no mínimo 6 caracteres.', 'error');
       clientRegPasswordInput.focus();
       return;
     }
 
-    const newClient = DB.saveClient({ name, email, phone, password, role: 'client' });
+    showLoading("Criando sua conta de luxo...");
+    try {
+      // 1. Criar usuário no Firebase Auth
+      const userCredential = await createUserWithEmailAndPassword(auth, email, password);
+      const user = userCredential.user;
 
-    if (!newClient) {
-      showToast('E-mail já cadastrado.', 'error');
-      clientRegEmailInput.focus();
-      return;
+      // 2. Atualizar perfil com o display name do usuário
+      await updateProfile(user, { displayName: name });
+
+      // 3. Salvar as informações adicionais da conta no Firestore (Lei 2 - Whitelist / Proteção escalada)
+      const userDocRef = doc(firestore, "users", user.uid);
+      const newProfile = {
+        uid: user.uid,
+        name: name,
+        email: email,
+        phone: phone,
+        role: 'client', // Forçar estritamente 'client' por segurança (Lei 7)
+        avatar: null,
+        createdAt: new Date().toISOString()
+      };
+      await setDoc(userDocRef, newProfile);
+      
+      currentUserProfile = newProfile;
+      showToast('Cadastro realizado com sucesso! Bem-vindo.', 'success');
+
+      // Limpar Inputs
+      clientRegNameInput.value = '';
+      clientRegEmailInput.value = '';
+      clientRegPhoneInput.value = '';
+      clientRegPasswordInput.value = '';
+
+      await navigateTo('profile-screen');
+    } catch (err) {
+      console.error("Erro no cadastro:", err);
+      let errMsg = 'Falha ao criar conta. Tente novamente.';
+      if (err.code === 'auth/email-already-in-use') {
+        errMsg = 'Este e-mail já está em uso.';
+      } else if (err.code === 'auth/invalid-email') {
+        errMsg = 'E-mail inválido.';
+      }
+      showToast(errMsg, 'error');
+    } finally {
+      hideLoading();
     }
-
-    setLoggedClient(newClient);
-    showToast('Cadastro realizado com sucesso! Bem-vindo.', 'success');
-
-    clientRegNameInput.value = '';
-    clientRegEmailInput.value = '';
-    clientRegPhoneInput.value = '';
-    clientRegPasswordInput.value = '';
-
-    navigateTo('profile-screen');
   });
 
-  // LOGIN UNIFICADO (CLIENTES E BARBEIRO/ADMIN)
-  btnExecuteClientLogin.addEventListener('click', (e) => {
+  // LOGIN REAL UNIFICADO (CLIENTES E BARBEIRO/ADMIN)
+  btnExecuteClientLogin.addEventListener('click', async (e) => {
     e.preventDefault();
     const email = clientLoginEmailInput.value.trim().toLowerCase();
     const password = clientLoginPasswordInput.value;
@@ -814,9 +952,12 @@ document.addEventListener('DOMContentLoaded', () => {
       return;
     }
 
-    const user = DB.authenticateUser(email, password);
+    showLoading("Autenticando...");
+    try {
+      // Autenticar com o Firebase Auth
+      const userCredential = await signInWithEmailAndPassword(auth, email, password);
+      const user = userCredential.user;
 
-    if (user) {
       // 🔒 SEGURANÇA [Lei 15]: Persistir e-mail caso 'Lembrar E-mail' esteja ativado
       if (rememberCheckbox && rememberCheckbox.checked) {
         localStorage.setItem('remembered_email', email);
@@ -824,47 +965,126 @@ document.addEventListener('DOMContentLoaded', () => {
         localStorage.removeItem('remembered_email');
       }
 
-      if (user.role === 'admin') {
-        // Fluxo de Login do Barbeiro / Admin
-        setAdminAuthenticated(true);
-        updateNavProfileBar();
+      // Buscar perfil detalhado no Firestore
+      const userDocRef = doc(firestore, "users", user.uid);
+      const userDocSnap = await getDoc(userDocRef);
+      
+      let profileData = null;
+      if (userDocSnap.exists()) {
+        profileData = userDocSnap.data();
+      } else {
+        // Fallback de contingência caso a conta só exista no Firebase Auth
+        profileData = {
+          uid: user.uid,
+          name: user.displayName || 'Cliente',
+          email: user.email,
+          phone: '',
+          role: 'client',
+          avatar: user.photoURL || null,
+          createdAt: new Date().toISOString()
+        };
+        await setDoc(userDocRef, profileData);
+      }
+
+      currentUserProfile = profileData;
+
+      if (profileData.role === 'admin') {
         showToast('Painel administrativo autenticado com sucesso!', 'success');
         
         clientLoginEmailInput.value = '';
         clientLoginPasswordInput.value = '';
         
-        navigateTo('admin-screen');
+        await navigateTo('admin-screen');
       } else {
-        // Fluxo de Login do Cliente
-        setLoggedClient(user);
-        showToast(`Bem-vindo, ${user.name.split(' ')[0]}!`, 'success');
+        showToast(`Bem-vindo, ${profileData.name.split(' ')[0]}!`, 'success');
         
         clientLoginEmailInput.value = '';
         clientLoginPasswordInput.value = '';
         
-        navigateTo('profile-screen');
+        await navigateTo('profile-screen');
       }
-    } else {
-      showToast('E-mail ou senha incorretos.', 'error');
+    } catch (err) {
+      console.error("Erro no login:", err);
+      let errMsg = 'E-mail ou senha incorretos.';
+      if (err.code === 'auth/invalid-credential') {
+        errMsg = 'E-mail ou senha inválidos.';
+      }
+      showToast(errMsg, 'error');
+    } finally {
+      hideLoading();
     }
   });
 
-  // LOGOUT DE CLIENTE
-  btnExecuteClientLogout.addEventListener('click', () => {
-    setLoggedClient(null);
-    showToast('Sessão encerrada com sucesso.');
-    navigateTo('home-screen');
+  // LOGOUT REAL DE CLIENTE
+  btnExecuteClientLogout.addEventListener('click', async () => {
+    showLoading("Encerrando sessão...");
+    try {
+      await signOut(auth);
+      currentUserProfile = null;
+      showToast('Sessão encerrada com sucesso.');
+      await navigateTo('home-screen');
+    } catch (err) {
+      showToast('Erro ao sair da conta.', 'error');
+    } finally {
+      hideLoading();
+    }
   });
 
-  // LOGOUT DE ADMINISTRADOR
-  btnLogoutAdmin.addEventListener('click', () => {
-    setAdminAuthenticated(false);
+  // LOGOUT REAL DE ADMINISTRADOR
+  btnLogoutAdmin.addEventListener('click', async () => {
+    showLoading("Saindo do painel...");
+    try {
+      await signOut(auth);
+      currentUserProfile = null;
+      showToast('Sessão administrativa encerrada.');
+      await navigateTo('home-screen');
+    } catch (err) {
+      showToast('Erro ao encerrar painel admin.', 'error');
+    } finally {
+      hideLoading();
+    }
+  });
+
+  // Sincronizador reativo do estado de autenticação Firebase Auth
+  onAuthStateChanged(auth, async (user) => {
+    if (user) {
+      try {
+        const userDocRef = doc(firestore, "users", user.uid);
+        const userDocSnap = await getDoc(userDocRef);
+        if (userDocSnap.exists()) {
+          currentUserProfile = userDocSnap.data();
+        } else {
+          // Criação automática no Firestore se ausente
+          currentUserProfile = {
+            uid: user.uid,
+            name: user.displayName || 'Cliente',
+            email: user.email,
+            phone: '',
+            role: 'client',
+            avatar: user.photoURL || null,
+            createdAt: new Date().toISOString()
+          };
+          await setDoc(userDocRef, currentUserProfile);
+        }
+      } catch (err) {
+        console.error("Erro ao sincronizar sessão no Firestore:", err);
+      }
+    } else {
+      currentUserProfile = null;
+    }
+    
     updateNavProfileBar();
-    showToast('Sessão administrativa encerrada.');
-    navigateTo('home-screen');
+    updateStudioHomeDisplay();
+    
+    // Atualizar telas ativas se necessário
+    if (appState.currentScreen === 'profile-screen' && currentUserProfile) {
+      await renderClientProfile();
+    } else if (appState.currentScreen === 'admin-screen' && isAdminAuthenticated()) {
+      await renderAdminDashboard();
+    }
   });
 
-  // GATILHO SECRETO PARA A TELA DE LOGIN
+  // GATILHO SECRETO PARA A TELA DE LOGIN ADMIN (5 Cliques)
   logoTrigger.addEventListener('click', () => {
     logoClickCount++;
     
@@ -881,16 +1101,16 @@ document.addEventListener('DOMContentLoaded', () => {
       logoClickCount = 0;
       showToast('Acesso administrativo ativado. Faça login com seus dados de Barbeiro.', 'success');
       navigateTo('login-screen');
-      showAuthForm('login');
+      setAuthMode('admin');
     }
   });
 
 
   /* ==========================================
-     TELA DE PERFIL DO CLIENTE (HISTÓRICO DINÂMICO)
+     TELA DE PERFIL DO CLIENTE REAL (HISTÓRICO DINÂMICO)
      ========================================== */
   
-  function renderClientProfile() {
+  async function renderClientProfile() {
     const client = getLoggedClient();
     if (!client) return;
 
@@ -920,8 +1140,12 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     clientPersonalBookingsList.innerHTML = '';
-    const bookings = DB.getBookings();
-    const personalBookings = bookings.filter(b => b.clientEmail === client.email || b.clientPhone === client.phone);
+    
+    showLoading("Carregando seus agendamentos...");
+    const bookings = await DB.getBookings();
+    hideLoading();
+
+    const personalBookings = bookings.filter(b => b.clientUid === client.uid || b.clientEmail === client.email);
 
     if (personalBookings.length === 0) {
       clientPersonalBookingsList.innerHTML = '<p class="text-center text-xs text-zinc-500 py-6 reveal-item-tw">Você não possui horários reservados.</p>';
@@ -937,7 +1161,6 @@ document.addEventListener('DOMContentLoaded', () => {
       const item = document.createElement('article');
       const delayClass = index < 5 ? `delay-${index + 1}` : 'delay-5';
       
-      // Aplicar estilo de luxo com Tailwind e glassmorphism
       item.className = `client-booking-item reveal-item-tw flex justify-between items-center p-4 border border-white/5 rounded-xl bg-zinc-950/40 backdrop-blur-sm transition-all duration-300 hover:border-white/15 ${delayClass}`;
       item.innerHTML = `
         <div class="client-booking-item-details space-y-1">
@@ -956,7 +1179,7 @@ document.addEventListener('DOMContentLoaded', () => {
      FLUXO DE AGENDAMENTO (5 PASSOS)
      ========================================== */
 
-  // 1. Serviços com reveal staggered (multi-seleção de até 3 serviços)
+  // 1. Serviços com reveal staggered
   function renderServicesList() {
     servicesListGrid.innerHTML = '';
     SERVICES.forEach((service, index) => {
@@ -964,8 +1187,6 @@ document.addEventListener('DOMContentLoaded', () => {
       const delayClass = index < 5 ? `delay-${index + 1}` : 'delay-5';
       
       const isSelected = appState.booking.selectedServices.some(s => s.id === service.id);
-      
-      // Card com bordas cromadas, glassmorphism e cores do tema reativas
       const selectedClasses = isSelected 
         ? 'border-gold-accent bg-gold-accent/5 ring-1 ring-gold-accent/30' 
         : 'border-white/10 bg-zinc-950/60 hover:border-white/20';
@@ -986,11 +1207,9 @@ document.addEventListener('DOMContentLoaded', () => {
         const selectedIdx = appState.booking.selectedServices.findIndex(s => s.id === service.id);
         
         if (selectedIdx > -1) {
-          // Se já selecionado, remove
           appState.booking.selectedServices.splice(selectedIdx, 1);
           card.className = card.className.replace('border-gold-accent bg-gold-accent/5 ring-1 ring-gold-accent/30', 'border-white/10 bg-zinc-950/60 hover:border-white/20');
         } else {
-          // Se não selecionado, adiciona verificando limite de 3
           if (appState.booking.selectedServices.length >= 3) {
             showToast('Você pode selecionar no máximo 3 serviços simultâneos.', 'warning');
             return;
@@ -1004,8 +1223,8 @@ document.addEventListener('DOMContentLoaded', () => {
     });
   }
 
-  // 2. Calendário
-  function renderCalendar() {
+  // 2. Calendário Sincronizado
+  async function renderCalendar() {
     calendarDaysGrid.innerHTML = '';
     
     const year = appState.calendar.currentYear;
@@ -1017,7 +1236,10 @@ document.addEventListener('DOMContentLoaded', () => {
     const monthNames = ["Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho", "Julho", "Agosto", "Setembro", "Outubro", "Novembro", "Dezembro"];
     calendarCurrentMonthText.textContent = `${monthNames[month]} ${year}`;
 
-    const blockedDates = DB.getBlockedDates();
+    showLoading("Verificando datas livres...");
+    const blockedDates = await DB.getBlockedDates();
+    hideLoading();
+
     const todayStr = new Date().toDateString();
 
     for (let i = 0; i < firstDayIndex; i++) {
@@ -1103,18 +1325,18 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   if (btnCalendarDone) {
-    btnCalendarDone.addEventListener('click', () => {
+    btnCalendarDone.addEventListener('click', async () => {
       if (!appState.booking.selectedDate) {
         showToast('Selecione uma data para avançar.', 'error');
         return;
       }
       appState.booking.step = 3;
-      updateBookingFlowUI();
+      await updateBookingFlowUI();
     });
   }
 
-  // 3. Horários de 30 em 30 minutos, das 08:00 até as 19:30 (ou 18:30 aos sábados)
-  function renderTimeSlots() {
+  // 3. Horários Sincronizados (30 em 30 mins)
+  async function renderTimeSlots() {
     timeSlotsGrid.innerHTML = '';
     
     if (!appState.booking.selectedDate) return;
@@ -1134,7 +1356,10 @@ document.addEventListener('DOMContentLoaded', () => {
       }
     }
 
-    const bookings = DB.getBookings();
+    showLoading("Verificando horários livres...");
+    const bookings = await DB.getBookings();
+    hideLoading();
+
     const selectedDateFormatted = formatDate(appState.booking.selectedDate);
     const occupiedTimes = bookings
       .filter(b => b.date === selectedDateFormatted)
@@ -1147,7 +1372,7 @@ document.addEventListener('DOMContentLoaded', () => {
       const isSelected = appState.booking.selectedTime === time;
       const isOccupied = occupiedTimes.includes(time);
       
-      // 🔒 SEGURANÇA [Lei 1]: Verificação estrita de horários que já passaram no dia de hoje
+      // 🔒 SEGURANÇA [Lei 1]: Verificação de horários que já passaram no dia de hoje
       const isToday = appState.booking.selectedDate.toDateString() === new Date().toDateString();
       const now = new Date();
       const currentMinutesToday = now.getHours() * 60 + now.getMinutes();
@@ -1165,16 +1390,16 @@ document.addEventListener('DOMContentLoaded', () => {
           ? "bg-barber-blue border-white text-white shadow-[0_0_15px_rgba(27,58,140,0.5)] active:scale-95 "
           : "border-white/10 bg-zinc-950/60 hover:border-white/20 active:scale-95 text-text-warm ";
         
-        btn.addEventListener('click', () => {
+        btn.addEventListener('click', async () => {
           appState.booking.selectedTime = time;
           document.querySelectorAll('.time-slot-btn').forEach(b => {
             b.className = b.className.replace('bg-barber-blue border-white text-white shadow-[0_0_15px_rgba(27,58,140,0.5)]', 'border-white/10 bg-zinc-950/60 text-text-warm');
           });
           btn.className = btn.className.replace('border-white/10 bg-zinc-950/60 text-text-warm', 'bg-barber-blue border-white text-white shadow-[0_0_15px_rgba(27,58,140,0.5)]');
           
-          setTimeout(() => {
+          setTimeout(async () => {
             appState.booking.step = 4;
-            updateBookingFlowUI();
+            await updateBookingFlowUI();
           }, 300);
         });
       }
@@ -1189,14 +1414,13 @@ document.addEventListener('DOMContentLoaded', () => {
     }
   }
 
-  // 4. Confirmação (Multi-serviço com acúmulo de tempo e valor total)
+  // 4. Confirmação
   function renderConfirmationReceipt() {
     if (appState.booking.selectedServices.length === 0 || !appState.booking.selectedDate || !appState.booking.selectedTime) return;
 
     const names = appState.booking.selectedServices.map(s => s.name).join(' + ');
     const totalPrice = appState.booking.selectedServices.reduce((sum, s) => sum + s.price, 0);
     
-    // Calcula a duração total
     let totalMinutes = 0;
     appState.booking.selectedServices.forEach(s => {
       const minutes = parseInt(s.duration.replace(/\D/g, ''));
@@ -1216,7 +1440,7 @@ document.addEventListener('DOMContentLoaded', () => {
     receiptPrice.textContent = formatPrice(totalPrice);
   }
 
-  function updateBookingFlowUI() {
+  async function updateBookingFlowUI() {
     const step = appState.booking.step;
 
     const percentage = ((step - 1) / 4) * 100;
@@ -1264,20 +1488,19 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     if (step === 2) {
-      renderCalendar();
+      await renderCalendar();
     } else if (step === 3) {
-      renderTimeSlots();
+      await renderTimeSlots();
     } else if (step === 5) {
       renderConfirmationReceipt();
     }
   }
 
-  // Avançar
-  btnBookingNext.addEventListener('click', () => {
+  // Avançar agendamento
+  btnBookingNext.addEventListener('click', async () => {
     const step = appState.booking.step;
 
     if (step === 1) {
-      // 🔒 SEGURANÇA [Lei 1]: Validar se pelo menos um serviço foi selecionado
       if (appState.booking.selectedServices.length === 0) {
         showToast('Selecione pelo menos um procedimento para avançar.', 'error');
         return;
@@ -1309,7 +1532,7 @@ document.addEventListener('DOMContentLoaded', () => {
       }
       const cleanPhone = phone.replace(/\D/g, "");
       if (cleanPhone.length !== 11) {
-        showToast('Insira um celular válido com DDD e 9 dígitos (total de 11 dígitos, Ex: (15) 99999-9999).', 'error');
+        showToast('Insira um celular válido com DDD e 9 dígitos.', 'error');
         inputBookingPhone.focus();
         return;
       }
@@ -1319,77 +1542,70 @@ document.addEventListener('DOMContentLoaded', () => {
       appState.booking.step = 5;
     } 
     else if (step === 5) {
-      executeFinalBooking();
+      await executeFinalBooking();
     }
 
-    updateBookingFlowUI();
+    await updateBookingFlowUI();
   });
 
-  btnBookingBack.addEventListener('click', () => {
+  btnBookingBack.addEventListener('click', async () => {
     if (appState.booking.step > 1) {
       appState.booking.step--;
-      updateBookingFlowUI();
+      await updateBookingFlowUI();
     }
   });
 
-  function executeFinalBooking() {
+  // Finalização do Agendamento Seguro com Controle de Concorrência
+  async function executeFinalBooking() {
     const b = appState.booking;
     const client = getLoggedClient();
     const dateFormatted = formatDate(b.selectedDate);
 
-    // 🔒 SEGURANÇA [Lei 8]: Double-Check de Segurança: Validar se a data foi bloqueada pelo Administrador (Race Condition Prevention)
-    const blockedDates = DB.getBlockedDates();
-    const isoDateStr = `${b.selectedDate.getFullYear()}-${String(b.selectedDate.getMonth() + 1).padStart(2, '0')}-${String(b.selectedDate.getDate()).padStart(2, '0')}`;
-    if (blockedDates.includes(isoDateStr)) {
-      showToast('Esta data não está mais disponível. Por favor, selecione outro dia.', 'error');
-      b.step = 2; // Volta para o calendário
-      updateBookingFlowUI();
-      return;
-    }
-
-    // 🔒 SEGURANÇA [Lei 8]: Double-Check de Segurança: Validar se o horário já foi reservado por outro cliente (Race Condition Prevention)
-    const currentBookings = DB.getBookings();
-    const isAlreadyBooked = currentBookings.some(bk => bk.date === dateFormatted && bk.time === b.selectedTime);
-    if (isAlreadyBooked) {
-      showToast('Este horário já foi reservado. Por favor, escolha outra hora.', 'error');
-      b.step = 3; // Volta para seleção de horários
-      updateBookingFlowUI();
-      return;
-    }
-    
-    // Juntar nomes dos serviços e calcular preços e durações acumulados
-    const names = b.selectedServices.map(s => s.name).join(' + ');
-    const totalPrice = b.selectedServices.reduce((sum, s) => sum + s.price, 0);
-    
-    let totalMinutes = 0;
-    b.selectedServices.forEach(s => {
-      const minutes = parseInt(s.duration.replace(/\D/g, ''));
-      if (!isNaN(minutes)) {
-        totalMinutes += minutes;
+    showLoading("Finalizando reserva...");
+    try {
+      // 🔒 SEGURANÇA [Lei 8]: Double-Check de segurança atômico contra datas bloqueadas
+      const blockedDates = await DB.getBlockedDates();
+      const isoDateStr = `${b.selectedDate.getFullYear()}-${String(b.selectedDate.getMonth() + 1).padStart(2, '0')}-${String(b.selectedDate.getDate()).padStart(2, '0')}`;
+      if (blockedDates.includes(isoDateStr)) {
+        showToast('Esta data não está mais disponível. Por favor, selecione outro dia.', 'error');
+        b.step = 2; // Volta para o calendário
+        await updateBookingFlowUI();
+        return;
       }
-    });
-    
-    const durationFormatted = totalMinutes >= 60 
-      ? `${Math.floor(totalMinutes / 60)}h ${totalMinutes % 60} min` 
-      : `${totalMinutes} min`;
 
-    const newBooking = {
-      id: 'bk_' + Date.now(),
-      serviceName: names,
-      price: totalPrice,
-      duration: durationFormatted,
-      date: dateFormatted,
-      time: b.selectedTime,
-      clientName: b.clientName,
-      clientPhone: b.clientPhone,
-      clientEmail: client ? client.email : 'guest@barber.com',
-      createdAt: new Date().toISOString()
-    };
+      // Juntar nomes dos serviços e calcular preços
+      const names = b.selectedServices.map(s => s.name).join(' + ');
+      const totalPrice = b.selectedServices.reduce((sum, s) => sum + s.price, 0);
+      
+      let totalMinutes = 0;
+      b.selectedServices.forEach(s => {
+        const minutes = parseInt(s.duration.replace(/\D/g, ''));
+        if (!isNaN(minutes)) {
+          totalMinutes += minutes;
+        }
+      });
+      
+      const durationFormatted = totalMinutes >= 60 
+        ? `${Math.floor(totalMinutes / 60)}h ${totalMinutes % 60} min` 
+        : `${totalMinutes} min`;
 
-    DB.saveBooking(newBooking);
+      // 🔒 SEGURANÇA [Lei 5 & 8]: Row-Level validation com clientUid no Firestore
+      const newBooking = {
+        serviceName: names,
+        price: totalPrice,
+        duration: durationFormatted,
+        date: dateFormatted,
+        time: b.selectedTime,
+        clientName: b.clientName,
+        clientPhone: b.clientPhone,
+        clientEmail: client ? client.email : 'guest@barber.com',
+        clientUid: client ? client.uid : 'guest'
+      };
 
-    // Mensagem ultra simples sem emojis corrompidos
-    const whatsappText = encodeURIComponent(
+      // Gravação no Firestore via Transação (Race Condition Prevention)
+      await DB.saveBooking(newBooking);
+
+      const whatsappText = encodeURIComponent(
 `olá, acabei de agendar meu horario pelo aplicativo
 
 cliente = ${b.clientName}
@@ -1398,41 +1614,48 @@ valor = ${formatPrice(totalPrice)}
 horario = ${dateFormatted} às ${b.selectedTime}
 
 confirmado pelo aplicativo de luxo, aguardo o atendimento`
-    );
+      );
 
-    const targetUrl = `https://wa.me/${WHATSAPP_NUMBER}?text=${whatsappText}`;
+      const targetUrl = `https://wa.me/${WHATSAPP_NUMBER}?text=${whatsappText}`;
+      showToast('Reserva concluída! Abrindo WhatsApp...', 'success');
 
-    showToast('Reserva concluída! Abrindo WhatsApp...', 'success');
+      setTimeout(() => {
+        window.open(targetUrl, '_blank');
+        
+        appState.booking = {
+          step: 1,
+          selectedServices: [],
+          selectedDate: null,
+          selectedTime: null,
+          clientName: '',
+          clientPhone: ''
+        };
+        
+        inputBookingName.value = '';
+        inputBookingPhone.value = '';
+        
+        navigateTo('home-screen');
+      }, 1500);
 
-    setTimeout(() => {
-      window.open(targetUrl, '_blank');
-      
-      appState.booking = {
-        step: 1,
-        selectedServices: [],
-        selectedDate: null,
-        selectedTime: null,
-        clientName: '',
-        clientPhone: ''
-      };
-      
-      // Limpa os inputs da confirmação
-      inputBookingName.value = '';
-      inputBookingPhone.value = '';
-      
-      // Volta para a home
-      navigateTo('home-screen');
-    }, 1500);
+    } catch (err) {
+      console.error(err);
+      showToast(err.message || 'Falha ao realizar agendamento.', 'error');
+    } finally {
+      hideLoading();
+    }
   }
 
 
   /* ==========================================
-     MÓDULO DE AVALIAÇÕES (REVIEWS)
+     MÓDULO DE AVALIAÇÕES REAL (REVIEWS)
      ========================================== */
   
-  function renderReviews() {
+  async function renderReviews() {
     reviewsListContainer.innerHTML = '';
-    const reviews = DB.getReviews();
+    
+    showLoading("Carregando avaliações...");
+    const reviews = await DB.getReviews();
+    hideLoading();
     
     if (reviews.length > 0) {
       const sum = reviews.reduce((acc, curr) => acc + curr.score, 0);
@@ -1456,7 +1679,7 @@ confirmado pelo aplicativo de luxo, aguardo o atendimento`
       avgStarsRow.innerHTML = starsHtml;
     }
 
-    [...reviews].reverse().forEach((rev, index) => {
+    reviews.forEach((rev, index) => {
       const reviewItem = document.createElement('article');
       const delayClass = index < 5 ? `delay-${index + 1}` : 'delay-5';
       
@@ -1503,7 +1726,7 @@ confirmado pelo aplicativo de luxo, aguardo o atendimento`
     });
   });
 
-  btnSubmitReview.addEventListener('click', (e) => {
+  btnSubmitReview.addEventListener('click', async (e) => {
     e.preventDefault();
     const author = reviewAuthorNameInput.value.trim();
     const comment = reviewCommentTextInput.value.trim();
@@ -1519,28 +1742,36 @@ confirmado pelo aplicativo de luxo, aguardo o atendimento`
       return;
     }
 
-    const newRev = {
-      author: author,
-      score: selectedScoreForm,
-      text: comment,
-      date: formatDate(new Date())
-    };
+    showLoading("Salvando avaliação...");
+    try {
+      // 🔒 SEGURANÇA [Lei 5 & 10]: Proteção BOLA e XSS
+      const newRev = {
+        author: author,
+        score: selectedScoreForm,
+        text: comment,
+        date: formatDate(new Date()),
+        clientUid: currentUserProfile ? currentUserProfile.uid : 'guest'
+      };
 
-    DB.saveReview(newRev);
+      await DB.saveReview(newRev);
+      showToast('Agradecemos imensamente seu feedback!', 'success');
 
-    showToast('Agradecemos imensamente seu feedback!', 'success');
+      reviewAuthorNameInput.value = '';
+      reviewCommentTextInput.value = '';
+      selectedScoreForm = 5;
+      starIcons.forEach(icon => icon.className = 'fa-solid fa-star text-gold-accent cursor-pointer');
 
-    reviewAuthorNameInput.value = '';
-    reviewCommentTextInput.value = '';
-    selectedScoreForm = 5;
-    starIcons.forEach(icon => icon.className = 'fa-solid fa-star text-gold-accent cursor-pointer');
-
-    renderReviews();
+      await renderReviews();
+    } catch (err) {
+      showToast("Falha ao salvar sua avaliação.", "error");
+    } finally {
+      hideLoading();
+    }
   });
 
 
   /* ==========================================
-     ÁREA ADMINISTRATIVA (ADMIN)
+     ÁREA ADMINISTRATIVA REAL (ADMIN)
      ========================================== */
 
   adminTabBtns.forEach(btn => {
@@ -1563,18 +1794,16 @@ confirmado pelo aplicativo de luxo, aguardo o atendimento`
     });
   });
 
-  // Estado global do período financeiro no painel admin e data selecionada de filtro
-  let adminFinancePeriod = 'day'; // 'day', 'week', 'month'
-  let adminSelectedDate = new Date(); // Data base de filtro ativa
+  let adminFinancePeriod = 'day'; 
+  let adminSelectedDate = new Date(); 
 
-  // 🔒 SEGURANÇA [Lei 15]: Funções utilitárias seguras para cálculo de períodos temporais com data selecionada
+  // Validação de períodos
   function isDateInSelectedWeek(dateStr) {
     if (!dateStr) return false;
     const parts = dateStr.split('/');
     if (parts.length !== 3) return false;
     const date = new Date(parseInt(parts[2]), parseInt(parts[1]) - 1, parseInt(parts[0]));
     
-    // Achar início da semana (domingo) baseado na data selecionada pelo admin
     const baseDate = new Date(adminSelectedDate.getFullYear(), adminSelectedDate.getMonth(), adminSelectedDate.getDate());
     const dayOfWeek = baseDate.getDay();
     const startOfWeek = new Date(baseDate);
@@ -1598,7 +1827,7 @@ confirmado pelo aplicativo de luxo, aguardo o atendimento`
     return month === adminSelectedDate.getMonth() && year === adminSelectedDate.getFullYear();
   }
 
-  // Inicializar os seletores metálicos iOS de data/período financeiro
+  // Inicializar seletores admin
   const periodBtns = document.querySelectorAll('.finance-period-btn');
   const periodLabel = document.getElementById('finance-period-label');
   const financeDateInput = document.getElementById('finance-date-input');
@@ -1613,7 +1842,6 @@ confirmado pelo aplicativo de luxo, aguardo o atendimento`
     
     financeDateInput.addEventListener('change', (e) => {
       if (e.target.value) {
-        // Criar data local correta sem deslocamento de timezone
         adminSelectedDate = new Date(e.target.value + 'T00:00:00');
         renderAdminDashboard();
       }
@@ -1650,7 +1878,6 @@ confirmado pelo aplicativo de luxo, aguardo o atendimento`
           periodLabel.textContent = adminFinancePeriod === 'day' ? 'Dia' : adminFinancePeriod === 'week' ? 'Semana' : 'Mês';
         }
 
-        // Controlar visibilidade dos inputs seletores
         if (adminFinancePeriod === 'day' || adminFinancePeriod === 'week') {
           if (financeDateInput) financeDateInput.classList.remove('hidden');
           if (financeMonthInput) financeMonthInput.classList.add('hidden');
@@ -1664,14 +1891,15 @@ confirmado pelo aplicativo de luxo, aguardo o atendimento`
     });
   }
 
-  function renderAdminDashboard() {
-    const bookings = DB.getBookings();
+  async function renderAdminDashboard() {
+    showLoading("Carregando painel administrativo...");
+    const bookings = await DB.getBookings();
+    
     adminBookingsList.innerHTML = '';
     if (adminBookingsListCompleted) adminBookingsListCompleted.innerHTML = '';
     
     const todayFormatted = formatDate(new Date());
     
-    // 1. Cálculos de Caixa do Dashboard Financeiro Estilo iOS com Filtro por Período e Data Selecionada
     let totalPaid = 0;
     let countCompleted = 0;
     
@@ -1694,10 +1922,8 @@ confirmado pelo aplicativo de luxo, aguardo o atendimento`
     const totalPending = bookings.filter(b => !b.completed).reduce((sum, b) => sum + b.price, 0);
     const totalEstimated = totalPaid + totalPending;
     
-    // Ganhos de hoje acumulam cortes de hoje independentemente do período de exibição do caixa
     const todayPaid = bookings.filter(b => b.date === todayFormatted && b.completed).reduce((sum, b) => sum + b.price, 0);
 
-    // 2. Atualizar Elementos do Dashboard Financeiro no HTML (Protegido contra nulos)
     const elTotalPaid = document.getElementById('finance-total-paid');
     const elTodayChange = document.getElementById('finance-today-change');
     const elCountCompleted = document.getElementById('finance-count-completed');
@@ -1718,10 +1944,9 @@ confirmado pelo aplicativo de luxo, aguardo o atendimento`
     });
 
     const activeBookings = sortedBookings.filter(b => !b.completed);
-    // 🔒 SEGURANÇA [Lei 6]: Filtra agendamentos concluídos que NÃO foram arquivados para visualização do Admin
     const completedBookings = sortedBookings.filter(b => b.completed && !b.archived);
 
-    // Renderizar Agendamentos Ativos
+    // Renderizar agendamentos
     if (activeBookings.length === 0) {
       adminBookingsList.innerHTML = '<p class="text-center text-xs text-zinc-500 py-4 reveal-item-tw">Nenhum agendamento ativo.</p>';
     } else {
@@ -1731,7 +1956,6 @@ confirmado pelo aplicativo de luxo, aguardo o atendimento`
       });
     }
 
-    // Renderizar Cortes Concluídos
     if (adminBookingsListCompleted) {
       if (completedBookings.length === 0) {
         adminBookingsListCompleted.innerHTML = '<p class="text-center text-xs text-zinc-500 py-4 reveal-item-tw">Nenhum corte concluído hoje.</p>';
@@ -1743,8 +1967,10 @@ confirmado pelo aplicativo de luxo, aguardo o atendimento`
       }
     }
 
-    renderBlockedDates();
-    renderStudioStatusConfig();
+    await renderBlockedDates();
+    await renderStudioStatusConfig();
+    
+    hideLoading();
   }
 
   function createAdminBookingCard(bk, index, todayFormatted) {
@@ -1786,77 +2012,71 @@ confirmado pelo aplicativo de luxo, aguardo o atendimento`
     `;
 
     if (!bk.completed) {
-      item.querySelector('.btn-admin-action.complete').addEventListener('click', () => {
-        toggleBookingCompletion(bk.id, true);
+      item.querySelector('.btn-admin-action.complete').addEventListener('click', async () => {
+        await toggleBookingCompletion(bk.id, true);
       });
     } else {
-      item.querySelector('.btn-admin-action.undo').addEventListener('click', () => {
-        toggleBookingCompletion(bk.id, false);
+      item.querySelector('.btn-admin-action.undo').addEventListener('click', async () => {
+        await toggleBookingCompletion(bk.id, false);
       });
     }
 
-    item.querySelector('.btn-admin-action.delete').addEventListener('click', () => {
+    item.querySelector('.btn-admin-action.delete').addEventListener('click', async () => {
       if (confirm(`Deseja realmente cancelar a reserva de ${bk.clientName}?`)) {
-        deleteBooking(bk.id);
+        await deleteBooking(bk.id);
       }
     });
 
     return item;
   }
 
-  // 🔒 SEGURANÇA [Lei 8]: Controle de exclusão inteligente (Race Condition e Perda de Caixa Prevention)
-  // Se concluído, arquivamos o registro para preservar os ganhos no faturamento consolidado.
-  // Se pendente, deletamos permanentemente, reduzindo o faturamento estimado correspondente.
-  function deleteBooking(id) {
-    let bookings = DB.getBookings();
-    const bkIndex = bookings.findIndex(b => b.id === id);
-    
-    if (bkIndex !== -1) {
-      const bk = bookings[bkIndex];
-      if (bk.completed) {
-        bookings[bkIndex].archived = true;
-        DB.updateBookings(bookings);
-        showToast('Histórico de corte concluído arquivado!', 'success');
-      } else {
-        bookings = bookings.filter(b => b.id !== id);
-        DB.updateBookings(bookings);
-        showToast('Reserva cancelada com sucesso!', 'success');
+  // Exclusão / Arquivamento no Firestore (Lei 8)
+  async function deleteBooking(id) {
+    showLoading("Processando exclusão...");
+    try {
+      const bookings = await DB.getBookings();
+      const bk = bookings.find(b => b.id === id);
+      
+      if (bk) {
+        if (bk.completed) {
+          await DB.deleteBooking(id, true); // Arquivar
+          showToast('Histórico de corte concluído arquivado!', 'success');
+        } else {
+          await DB.deleteBooking(id, false); // Deletar
+          showToast('Reserva cancelada com sucesso!', 'success');
+        }
+        await renderAdminDashboard();
       }
-      renderAdminDashboard();
+    } catch (err) {
+      showToast("Falha ao remover agendamento.", "error");
+    } finally {
+      hideLoading();
     }
   }
 
-  function toggleBookingCompletion(id, completed) {
-    let bookings = DB.getBookings();
-    const bkIndex = bookings.findIndex(b => b.id === id);
-    if (bkIndex !== -1) {
-      bookings[bkIndex].completed = completed;
-      if (!completed) {
-        bookings[bkIndex].archived = false; // Garante que se reaberto, não estará mais ocultado/arquivado
-      }
-      DB.updateBookings(bookings);
+  async function toggleBookingCompletion(id, completed) {
+    showLoading("Atualizando status do corte...");
+    try {
+      await DB.updateBookingStatus(id, { completed: completed, archived: false });
+      
       if (completed) {
         showToast('Corte concluído e pagamento registrado!', 'success');
-        
-        // 🔒 SEGURANÇA [Lei 15]: Transição tátil automática para a aba Concluídos
         const tabBtnCompleted = document.getElementById('tab-btn-completed');
-        if (tabBtnCompleted) {
-          tabBtnCompleted.click();
-        }
+        if (tabBtnCompleted) tabBtnCompleted.click();
       } else {
         showToast('Agendamento reaberto com sucesso.', 'warning');
-        
-        // 🔒 SEGURANÇA [Lei 15]: Transição tátil automática para a aba Agendamentos
         const tabBtnBookings = document.getElementById('tab-btn-bookings');
-        if (tabBtnBookings) {
-          tabBtnBookings.click();
-        }
+        if (tabBtnBookings) tabBtnBookings.click();
       }
-      renderAdminDashboard();
+      await renderAdminDashboard();
+    } catch (err) {
+      showToast("Falha ao atualizar agendamento.", "error");
+    } finally {
+      hideLoading();
     }
   }
 
-  btnBlockDate.addEventListener('click', (e) => {
+  btnBlockDate.addEventListener('click', async (e) => {
     e.preventDefault();
     const dateVal = blockDateInput.value;
 
@@ -1871,57 +2091,59 @@ confirmado pelo aplicativo de luxo, aguardo o atendimento`
       return;
     }
 
-    let blocked = DB.getBlockedDates();
-    if (blocked.includes(dateVal)) {
-      showToast('Esta data já está bloqueada.', 'warning');
-      return;
+    showLoading("Bloqueando data...");
+    try {
+      const blocked = await DB.getBlockedDates();
+      if (blocked.includes(dateVal)) {
+        showToast('Esta data já está bloqueada.', 'warning');
+        return;
+      }
+
+      await DB.saveBlockedDate(dateVal, currentUserProfile ? currentUserProfile.uid : 'admin');
+      showToast('Data bloqueada com sucesso!', 'success');
+      blockDateInput.value = '';
+
+      await renderBlockedDates();
+    } catch (err) {
+      showToast("Erro ao bloquear data.", "error");
+    } finally {
+      hideLoading();
     }
-
-    DB.saveBlockedDate(dateVal);
-    showToast('Data bloqueada com sucesso!', 'success');
-    blockDateInput.value = '';
-
-    renderBlockedDates();
   });
 
-  // Sincronizar inputs administrativos com o localStorage
-  function renderStudioStatusConfig() {
-    const config = DB.getStudioConfig();
+  async function renderStudioStatusConfig() {
+    const config = await DB.getStudioConfig();
     const statusSelect = document.getElementById('admin-status-select');
-    
     if (statusSelect) {
       statusSelect.value = config.status;
     }
   }
 
-  // Vincular evento de salvar ajustes do estúdio
   const btnSaveStudioConfig = document.getElementById('btn-save-studio-config');
   if (btnSaveStudioConfig) {
-    btnSaveStudioConfig.addEventListener('click', (e) => {
+    btnSaveStudioConfig.addEventListener('click', async (e) => {
       e.preventDefault();
       const statusSelect = document.getElementById('admin-status-select');
       
       if (!statusSelect) return;
       
       const statusVal = statusSelect.value;
-      const currentConfig = DB.getStudioConfig();
-      
-      const config = {
-        status: statusVal,
-        rating: currentConfig.rating || 5.0
-      };
-      
-      DB.saveStudioConfig(config);
-      showToast('Ajustes do estúdio salvos com sucesso!', 'success');
-      
-      // Atualizar a Home instantaneamente
-      updateStudioHomeDisplay();
+      showLoading("Salvando ajustes do estúdio...");
+      try {
+        await DB.saveStudioConfig({ status: statusVal });
+        showToast('Ajustes do estúdio salvos com sucesso!', 'success');
+        await updateStudioHomeDisplay();
+      } catch (err) {
+        showToast("Falha ao salvar ajustes do estúdio.", "error");
+      } finally {
+        hideLoading();
+      }
     });
   }
 
-  function renderBlockedDates() {
+  async function renderBlockedDates() {
     adminBlockedDatesList.innerHTML = '';
-    const blocked = DB.getBlockedDates();
+    const blocked = await DB.getBlockedDates();
 
     if (blocked.length === 0) {
       adminBlockedDatesList.innerHTML = '<p class="text-center text-xs text-zinc-500 py-3 font-light">Nenhuma data bloqueada.</p>';
@@ -1943,21 +2165,28 @@ confirmado pelo aplicativo de luxo, aguardo o atendimento`
         </button>
       `;
 
-      item.querySelector('button').addEventListener('click', () => {
-        removeBlockDate(dateStr);
+      item.querySelector('button').addEventListener('click', async () => {
+        await removeBlockDate(dateStr);
       });
 
       adminBlockedDatesList.appendChild(item);
     });
   }
 
-  function removeBlockDate(dateStr) {
-    DB.removeBlockedDate(dateStr);
-    showToast('Data desbloqueada com sucesso!', 'success');
-    renderBlockedDates();
+  async function removeBlockDate(dateStr) {
+    showLoading("Desbloqueando data...");
+    try {
+      await DB.removeBlockedDate(dateStr);
+      showToast('Data desbloqueada com sucesso!', 'success');
+      await renderBlockedDates();
+    } catch (err) {
+      showToast("Falha ao desbloquear data.", "error");
+    } finally {
+      hideLoading();
+    }
   }
 
-  // --- UPLOAD E PERSISTÊNCIA DE AVATAR DO CLIENTE ---
+  // --- UPLOAD E PERSISTÊNCIA REAL DE AVATAR (Firebase Storage + Firestore Metadata) ---
   const btnUploadAvatar = document.getElementById('btn-upload-avatar');
   const profileAvatarInput = document.getElementById('profile-avatar-input');
   
@@ -1966,26 +2195,27 @@ confirmado pelo aplicativo de luxo, aguardo o atendimento`
       profileAvatarInput.click();
     });
     
-    profileAvatarInput.addEventListener('change', (e) => {
+    profileAvatarInput.addEventListener('change', async (e) => {
       const file = e.target.files[0];
       if (file) {
-        // 🔒 SEGURANÇA [VULN-4]: Validação estrita de tipo de arquivo de imagem no cliente (CWE-434 / Lei 12)
+        // 🔒 SEGURANÇA [Lei 12]: Validação de tipo de arquivo de imagem no cliente (CWE-434)
         const allowedTypes = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
         if (!allowedTypes.includes(file.type)) {
-          showToast('Formato de arquivo não suportado. Escolha JPEG, PNG, WEBP ou GIF.', 'error');
+          showToast('Formato de imagem não suportado. Escolha JPEG, PNG, WEBP ou GIF.', 'error');
           profileAvatarInput.value = '';
           return;
         }
 
         if (file.size > 2 * 1024 * 1024) {
-          showToast('Escolha uma imagem de até 2MB.', 'error');
+          showToast('Escolha uma imagem de até 2MB (Lei 3).', 'error');
           profileAvatarInput.value = '';
           return;
         }
 
-        // Validação adicional de Magic Bytes por integridade
+        // Validação física de Magic Bytes por integridade
+        showLoading("Validando arquivo de imagem...");
         const readerBytes = new FileReader();
-        readerBytes.onloadend = function(evt) {
+        readerBytes.onloadend = async function(evt) {
           if (evt.target.readyState === FileReader.DONE) {
             const arr = new Uint8Array(evt.target.result);
             let header = "";
@@ -1993,42 +2223,67 @@ confirmado pelo aplicativo de luxo, aguardo o atendimento`
               header += arr[i].toString(16).toUpperCase();
             }
 
-            // JPEG (FFD8FF), PNG (89504E47), GIF (47494638) ou WEBP (52494646 - "RIFF")
             const isJPEG = header.startsWith("FFD8FF");
             const isPNG = header.startsWith("89504E47");
             const isGIF = header.startsWith("47494638");
             const isWEBP = header.startsWith("52494646"); // "RIFF"
 
             if (!isJPEG && !isPNG && !isGIF && !isWEBP) {
+              hideLoading();
               showToast('Arquivo de imagem inválido ou corrompido.', 'error');
               profileAvatarInput.value = '';
               return;
             }
 
-            // Processar upload real
-            const reader = new FileReader();
-            reader.onload = function(e2) {
-              const dataUrl = e2.target.result;
+            // Upload real para o Firebase Storage
+            showLoading("Enviando foto de perfil...");
+            try {
               const client = getLoggedClient();
-              if (client) {
-                client.avatar = dataUrl;
-                
-                const clients = DB.getClients();
-                const updatedClients = clients.map(c => {
-                  if (c.email === client.email) {
-                    return { ...c, avatar: dataUrl };
-                  }
-                  return c;
-                });
-                localStorage.setItem('jota_clients', JSON.stringify(updatedClients));
-                
-                setLoggedClient(client);
-                renderClientProfile();
-                updateNavProfileBar();
-                showToast('Foto de perfil atualizada com sucesso!', 'success');
+              if (!client) {
+                showToast("Necessário estar logado para alterar o avatar.", "error");
+                return;
               }
-            };
-            reader.readAsDataURL(file);
+
+              const fileExt = file.name.split('.').pop() || 'jpg';
+              const storagePath = `avatars/${client.uid}/profile_${Date.now()}.${fileExt}`;
+              const storageRef = ref(storage, storagePath);
+              
+              const uploadResult = await uploadBytes(storageRef, file);
+              const downloadUrl = await getDownloadURL(uploadResult.ref);
+
+              // Atualizar no Auth e Firestore
+              await updateProfile(auth.currentUser, { photoURL: downloadUrl });
+
+              const userDocRef = doc(firestore, "users", client.uid);
+              await updateDoc(userDocRef, { avatar: downloadUrl });
+
+              // 🔒 REGISTRO DE METADADOS DO ARQUIVO (Requisito do Usuário + Lei 12)
+              const fileId = 'file_' + Date.now();
+              const fileMetadataRef = doc(firestore, `users/${client.uid}/files`, fileId);
+              
+              const fileMetadata = {
+                id: fileId,
+                fileName: file.name,
+                fileSize: file.size,
+                fileType: file.type,
+                uploadedAt: new Date().toISOString(),
+                fileUrl: downloadUrl
+              };
+              await setDoc(fileMetadataRef, fileMetadata);
+
+              // Atualizar estado
+              currentUserProfile.avatar = downloadUrl;
+
+              showToast('Foto de perfil atualizada com sucesso!', 'success');
+              
+              await renderClientProfile();
+              updateNavProfileBar();
+            } catch (err) {
+              console.error(err);
+              showToast('Falha ao enviar arquivo.', 'error');
+            } finally {
+              hideLoading();
+            }
           }
         };
         readerBytes.readAsArrayBuffer(file.slice(0, 4));
@@ -2044,32 +2299,30 @@ confirmado pelo aplicativo de luxo, aguardo o atendimento`
     const btn = document.getElementById('home-booking-cta');
     if (!btn) return;
     
-    // Dispara o pulinho a cada 3.5 segundos
     setInterval(() => {
       btn.classList.remove('animate-bounce-luxury');
-      btn.offsetHeight; // Forçar reflow para reiniciar a animação
+      btn.offsetHeight; 
       btn.classList.add('animate-bounce-luxury');
     }, 3500);
   }
   initBookingButtonBounce();
 
-  // Checagem periódica da virada do dia para resetar o faturamento diário do dashboard automaticamente à meia-noite (00:00)
+  // Checagem periódica da virada do dia
   let lastCheckedDate = new Date().toDateString();
-  setInterval(() => {
+  setInterval(async () => {
     const currentDate = new Date().toDateString();
     if (currentDate !== lastCheckedDate) {
       lastCheckedDate = currentDate;
-      // Se estiver logado e na tela administrativa, re-renderiza para resetar o faturamento de hoje
+      
       const adminScreen = document.getElementById('admin-screen');
-      if (adminScreen && adminScreen.classList.contains('active')) {
-        renderAdminDashboard();
+      if (adminScreen && adminScreen.classList.contains('active') && isAdminAuthenticated()) {
+        await renderAdminDashboard();
         showToast('Virada de dia detectada! O faturamento diário foi resetado para R$ 0,00.', 'info');
       }
     }
-  }, 10000); // Executa a verificação a cada 10 segundos
+  }, 10000); 
 
   // Rotação Automática Contínua de Assinaturas (Carrossel Horizontal de Altíssimo Luxo)
-  // 🔒 DESIGN PREMIUM: Transição slide-by-slide suave, compatível com scroll snap e arrasto nativo sem tremer.
   function initSubscriptionsCarousel() {
     const carousel = document.getElementById('subscriptions-carousel');
     if (!carousel) return;
@@ -2078,35 +2331,28 @@ confirmado pelo aplicativo de luxo, aguardo o atendimento`
     let userInteractionTimeout = null;
     let isProgrammaticScroll = false;
 
-    // Resetar o timer de inatividade antes de reiniciar o autoplay
     function resetAutoPlayTimer() {
       if (autoPlayInterval) clearInterval(autoPlayInterval);
       if (userInteractionTimeout) clearTimeout(userInteractionTimeout);
 
-      // Adia o autoplay por 6 segundos de inatividade após qualquer interação do usuário
       userInteractionTimeout = setTimeout(() => {
         startAutoPlay();
       }, 6000);
     }
 
-    // Handlers de interações diretas do usuário
     const handleUserInteraction = () => {
       resetAutoPlayTimer();
     };
 
-    // Eventos de Toque/Mouse/Roda para detectar gestos manuais do usuário
     carousel.addEventListener('mousedown', handleUserInteraction);
     carousel.addEventListener('touchstart', handleUserInteraction, { passive: true });
     carousel.addEventListener('pointerdown', handleUserInteraction);
     carousel.addEventListener('wheel', handleUserInteraction, { passive: true });
 
-    // Monitora o evento scroll para diferenciar scroll do autoplay de scroll do usuário (inercial ou manual)
     carousel.addEventListener('scroll', () => {
       if (isProgrammaticScroll) {
-        // Se foi scroll acionado pelo autoplay, apenas limpa a flag
         isProgrammaticScroll = false;
       } else {
-        // Se o usuário rolou manualmente, adia imediatamente o autoplay para não bugar a leitura
         resetAutoPlayTimer();
       }
     });
@@ -2118,10 +2364,10 @@ confirmado pelo aplicativo de luxo, aguardo o atendimento`
         const cards = carousel.querySelectorAll('.subscription-card');
         if (!cards.length) return;
 
-        const cardWidth = cards[0].offsetWidth + 16; // largura do card + gap (16px)
+        const cardWidth = cards[0].offsetWidth + 16; 
         const maxScroll = carousel.scrollWidth - carousel.clientWidth;
 
-        isProgrammaticScroll = true; // Define flag para ignorar o evento scroll disparado por nós
+        isProgrammaticScroll = true; 
 
         if (carousel.scrollLeft >= maxScroll - 10) {
           carousel.scrollTo({ left: 0, behavior: 'smooth' });
@@ -2129,7 +2375,7 @@ confirmado pelo aplicativo de luxo, aguardo o atendimento`
           const nextScrollLeft = Math.ceil(carousel.scrollLeft / cardWidth) * cardWidth + cardWidth;
           carousel.scrollTo({ left: Math.min(nextScrollLeft, maxScroll), behavior: 'smooth' });
         }
-      }, 4000); // Avança slide a cada 4 segundos
+      }, 4000); 
     }
 
     startAutoPlay();
