@@ -668,14 +668,32 @@ document.addEventListener('DOMContentLoaded', () => {
         statusDisplay.textContent = 'Fechado Agora';
         statusDisplay.className = 'text-xs font-semibold text-barber-red';
       } else {
-        // Status Automático
-        const today = new Date().getDay();
-        if (today === 0 || today === 1) {
-          statusDisplay.textContent = 'Fechado Agora';
-          statusDisplay.className = 'text-xs font-semibold text-barber-red';
-        } else {
-          statusDisplay.textContent = 'Aberto Agora';
-          statusDisplay.className = 'text-xs font-semibold text-green-500';
+        // Status Automático (Fuso Horário de São Paulo: Terça a Sábado, 08:00 às 20:00)
+        try {
+          const spDateStr = new Date().toLocaleString("en-US", { timeZone: "America/Sao_Paulo" });
+          const spDate = new Date(spDateStr);
+          const spDay = spDate.getDay(); // 0 = Domingo, 1 = Segunda, 2 = Terça, ..., 6 = Sábado
+          const spHours = spDate.getHours();
+
+          // Aberto de Terça (2) a Sábado (6), das 08:00 às 20:00 (até 19:59)
+          if (spDay >= 2 && spDay <= 6 && spHours >= 8 && spHours < 20) {
+            statusDisplay.textContent = 'Aberto Agora';
+            statusDisplay.className = 'text-xs font-semibold text-green-500';
+          } else {
+            statusDisplay.textContent = 'Fechado Agora';
+            statusDisplay.className = 'text-xs font-semibold text-barber-red';
+          }
+        } catch (e) {
+          // Fallback seguro em navegadores legados (usa horário da máquina)
+          const today = new Date().getDay();
+          const hour = new Date().getHours();
+          if (today >= 2 && today <= 6 && hour >= 8 && hour < 20) {
+            statusDisplay.textContent = 'Aberto Agora';
+            statusDisplay.className = 'text-xs font-semibold text-green-500';
+          } else {
+            statusDisplay.textContent = 'Fechado Agora';
+            statusDisplay.className = 'text-xs font-semibold text-barber-red';
+          }
         }
       }
     }
@@ -933,6 +951,10 @@ document.addEventListener('DOMContentLoaded', () => {
         errMsg = 'Este e-mail já está em uso.';
       } else if (err.code === 'auth/invalid-email') {
         errMsg = 'E-mail inválido.';
+      } else if (err.code === 'auth/operation-not-allowed') {
+        errMsg = '🔒 Erro: O provedor de E-mail/Senha está DESATIVADO no Firebase Console.';
+      } else if (err.code === 'permission-denied' || (err.message && err.message.toLowerCase().includes('permission'))) {
+        errMsg = '🔒 Erro de Segurança: Esta conta possui uma role restrita (Ex: admin) no banco de dados e não pode ser criada/rebaixada.';
       }
       showToast(errMsg, 'error');
     } finally {
@@ -1008,6 +1030,12 @@ document.addEventListener('DOMContentLoaded', () => {
       let errMsg = 'E-mail ou senha incorretos.';
       if (err.code === 'auth/invalid-credential') {
         errMsg = 'E-mail ou senha inválidos.';
+      } else if (err.code === 'auth/operation-not-allowed') {
+        errMsg = '🔒 Erro: O provedor de E-mail/Senha está DESATIVADO no Firebase Console.';
+      } else if (err.code) {
+        errMsg = `🔒 Erro Firebase [${err.code}]: ${err.message}`;
+      } else {
+        errMsg = `🔒 Erro Inesperado: ${err.message || err}`;
       }
       showToast(errMsg, 'error');
     } finally {

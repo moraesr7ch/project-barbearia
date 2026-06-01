@@ -15,9 +15,11 @@ service cloud.firestore {
 
     // Função utilitária para obter os dados do usuário autenticado e verificar se é admin
     function isAdmin() {
-      return isAuthenticated() && 
-        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
-        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin';
+      return isAuthenticated() && (
+        request.auth.token.email == 'admin@jotagaahbs.com.br' ||
+        (exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+         get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin')
+      );
     }
 
     // Coleção users (Contas de Clientes e Admins)
