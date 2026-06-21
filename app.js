@@ -10,7 +10,9 @@ import {
   signInWithEmailAndPassword, 
   signOut, 
   onAuthStateChanged,
-  updateProfile
+  updateProfile,
+  GoogleAuthProvider,
+  signInWithPopup
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
 import { 
   getFirestore, 
@@ -347,6 +349,8 @@ document.addEventListener('DOMContentLoaded', () => {
   const clientLoginEmailInput = document.getElementById('client-login-email');
   const clientLoginPasswordInput = document.getElementById('client-login-password');
   const btnExecuteClientLogin = document.getElementById('btn-execute-client-login');
+  const btnGoogleLogin = document.getElementById('btn-google-login');
+  const btnGoogleRegister = document.getElementById('btn-google-register');
 
   // Inputs Cliente Cadastro
   const clientRegNameInput = document.getElementById('client-reg-name');
@@ -1043,6 +1047,39 @@ document.addEventListener('DOMContentLoaded', () => {
     }
   });
 
+  // LOGIN E CADASTRO COM O GOOGLE POR POPUP (Síncrono para evitar bloqueio)
+  const startGoogleLogin = (e) => {
+    e.preventDefault();
+    showLoading("Abrindo janela de login...");
+    try {
+      const provider = new GoogleAuthProvider();
+      // 🔒 SEGURANÇA [Lei 15]: Executa o popup de forma estritamente síncrona após o clique
+      signInWithPopup(auth, provider)
+        .then((result) => {
+          if (result && result.user) {
+            showToast(`Bem-vindo, ${result.user.displayName || 'Cliente'}!`, 'success');
+            // O onAuthStateChanged tratará do redirecionamento após carregar o perfil no Firestore
+          }
+        })
+        .catch((err) => {
+          console.error("Erro no login com Google:", err);
+          hideLoading();
+          if (err.code === 'auth/popup-blocked') {
+            showToast("O navegador bloqueou a janela de login. Por favor, permita pop-ups para este site.", "warning");
+          } else {
+            showToast("Falha na autenticação com o Google. Tente novamente.", "error");
+          }
+        });
+    } catch (err) {
+      console.error("Erro ao iniciar login com Google:", err);
+      hideLoading();
+      showToast("Erro ao conectar com sua conta Google.", "error");
+    }
+  };
+
+  if (btnGoogleLogin) btnGoogleLogin.addEventListener('click', startGoogleLogin);
+  if (btnGoogleRegister) btnGoogleRegister.addEventListener('click', startGoogleLogin);
+
   // LOGOUT REAL DE CLIENTE
   btnExecuteClientLogout.addEventListener('click', async () => {
     showLoading("Encerrando sessão...");
@@ -1104,6 +1141,15 @@ document.addEventListener('DOMContentLoaded', () => {
     updateNavProfileBar();
     updateStudioHomeDisplay();
     
+    // 🔒 SEGURANÇA [Lei 6]: Se o login for concluído e o usuário ainda estiver na tela de login, redireciona reativamente
+    if (appState.currentScreen === 'login-screen' && currentUserProfile) {
+      if (currentUserProfile.role === 'admin') {
+        await navigateTo('admin-screen');
+      } else {
+        await navigateTo('profile-screen');
+      }
+    }
+
     // Atualizar telas ativas se necessário
     if (appState.currentScreen === 'profile-screen' && currentUserProfile) {
       await renderClientProfile();
@@ -2319,7 +2365,7 @@ confirmado pelo aplicativo de luxo, aguardo o atendimento`
     });
   }
 
-  // Inicializa o roteamento SPA para a home screen
+  // Inicializa o roteamento SPA para a home screen imediatamente (evita que o app trave aguardando conexões)
   navigateTo('home-screen');
 
   // Loop de Bounce do Botão de Agendamento (Micro-Animação reativa controlada via JS)

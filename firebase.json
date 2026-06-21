@@ -12,7 +12,8 @@
       ".gitignore",
       "package.json",
       "package-lock.json",
-      "firebase-config.example.js"
+      "firebase-config.example.js",
+      "firebase"
     ],
     "rewrites": [
       {
